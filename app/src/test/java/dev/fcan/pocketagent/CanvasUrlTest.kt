@@ -33,6 +33,15 @@ class CanvasUrlTest {
 	}
 
 	@Test
+	fun `a remote subresource is refused, since navigation is not the only way out`() {
+		// The WebView blocks these in shouldInterceptRequest, not only on navigation.
+		// Without that a page could still pull a remote font, script or tracking pixel.
+		assertFalse(isAllowedCanvasNavigation("https://fonts.googleapis.com/css?family=Geist"))
+		assertFalse(isAllowedCanvasNavigation("https://evil.example/pixel.gif"))
+		assertTrue(isAllowedCanvasNavigation("http://127.0.0.1:8787/canvas/items/clock/app.js"))
+	}
+
+	@Test
 	fun `refuses anything that is not a url`() {
 		assertFalse(isAllowedCanvasNavigation("javascript:alert(1)"))
 		assertFalse(isAllowedCanvasNavigation("file:///etc/passwd"))

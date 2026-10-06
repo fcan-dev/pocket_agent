@@ -2,6 +2,7 @@ package dev.fcan.pocketagent.ui
 
 import android.annotation.SuppressLint
 import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.compose.foundation.background
@@ -22,6 +23,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import java.io.ByteArrayInputStream
 import dev.fcan.pocketagent.CanvasItem
 import dev.fcan.pocketagent.canvasItemUrl
 import dev.fcan.pocketagent.isAllowedCanvasNavigation
@@ -111,6 +113,19 @@ fun WebItemView(url: String, modifier: Modifier = Modifier) {
 				webViewClient = object : WebViewClient() {
 					override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean =
 						!isAllowedCanvasNavigation(request.url.toString())
+
+					// Guarding navigation alone is not enough: a page can still pull in a remote
+					// image, script or font, which would send the user's activity to the internet
+					// on the canvas's behalf. Subresources are held to the same loopback rule.
+					override fun shouldInterceptRequest(
+						view: WebView,
+						request: WebResourceRequest,
+					): WebResourceResponse? =
+						if (isAllowedCanvasNavigation(request.url.toString())) {
+							null // let it through
+						} else {
+							WebResourceResponse("text/plain", "utf-8", ByteArrayInputStream(ByteArray(0)))
+						}
 				}
 				// Loaded once, in the factory. Reloading on recomposition would drop the
 				// item's state every time the sidebar opens.
