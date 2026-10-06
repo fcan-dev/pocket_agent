@@ -25,3 +25,8 @@ keys/
 # OS
 .DS_Store
 app/src/main/assets/brain/main.mjs
+
+# Generated at runtime / by bundling — never commit
+app/src/main/assets/brain/
+brain/*.pid
+brain/session.sqlite*

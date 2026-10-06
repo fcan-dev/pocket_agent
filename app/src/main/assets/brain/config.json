@@ -1,7 +1,0 @@
-{
-  "provider": "openai",
-  "model": "gpt-4o-mini",
-  "apiKey": "",
-  "repoUrl": "https://github.com/octocat/Hello-World.git",
-  "repoToken": ""
-}
