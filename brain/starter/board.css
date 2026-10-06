@@ -1,0 +1,143 @@
+// Canvas board chrome.
+//
+// One dark theme, one accent, one radius scale. These are the same values the
+// native shell uses, so the WebView does not read as a different product.
+
+:root {
+	--bg: #0e0f11;
+	--surface: #16181b;
+	--surface-2: #1d1f24;
+	--line: #26282d;
+	--text: #e9eaed;
+	--muted: #9aa0a8;
+	--faint: #6b717a;
+	--accent: #e8a33d;
+
+	--r-panel: 20px;
+	--r-card: 14px;
+	--r-pill: 999px;
+
+	--gap: 12px;
+	--pad: 20px;
+
+	--font: system-ui, -apple-system, "Roboto", "Segoe UI", sans-serif;
+	--mono: ui-monospace, "Roboto Mono", "SF Mono", Menlo, monospace;
+}
+
+* { box-sizing: border-box; }
+
+html, body {
+	margin: 0;
+	height: 100%;
+	background: var(--bg);
+	color: var(--text);
+	font-family: var(--font);
+	font-size: 15px;
+	line-height: 1.5;
+	-webkit-font-smoothing: antialiased;
+}
+
+.board {
+	min-height: 100dvh;
+	padding: max(var(--pad), env(safe-area-inset-top)) var(--pad) var(--pad);
+	display: flex;
+	flex-direction: column;
+	gap: var(--gap);
+}
+
+.board-head h1 {
+	margin: 0;
+	font-size: 28px;
+	font-weight: 600;
+	letter-spacing: -0.02em;
+}
+
+/* Empty state: the first thing anyone sees, so it is composed, not blank. */
+.empty {
+	flex: 1;
+	display: flex;
+	flex-direction: column;
+	justify-content: center;
+	gap: 10px;
+	max-width: 34ch;
+	padding-bottom: 12vh;
+}
+
+.empty-lead {
+	margin: 0;
+	font-size: 20px;
+	font-weight: 600;
+	letter-spacing: -0.01em;
+}
+
+.empty-body {
+	margin: 0;
+	color: var(--muted);
+}
+
+.empty-hint {
+	margin: 6px 0 0;
+	color: var(--faint);
+	font-size: 13px;
+	display: flex;
+	align-items: baseline;
+	gap: 8px;
+}
+
+.dot {
+	width: 6px;
+	height: 6px;
+	border-radius: var(--r-pill);
+	background: var(--accent);
+	flex: none;
+	transform: translateY(-2px);
+}
+
+/* Board grid. Cells are sized by the widget's own manifest. */
+.grid {
+	display: grid;
+	grid-template-columns: repeat(2, minmax(0, 1fr));
+	gap: var(--gap);
+	align-content: start;
+}
+
+.tile {
+	background: var(--surface);
+	border: 1px solid var(--line);
+	border-radius: var(--r-card);
+	overflow: hidden;
+	display: flex;
+	flex-direction: column;
+	min-height: 132px;
+}
+
+.tile.size-2-1 { grid-column: span 2; }
+.tile.size-2-2 { grid-column: span 2; min-height: 280px; }
+
+.tile > header {
+	padding: 10px 12px;
+	border-bottom: 1px solid var(--line);
+	display: flex;
+	align-items: center;
+	gap: 8px;
+}
+
+.tile > header h2 {
+	margin: 0;
+	font-size: 12px;
+	font-weight: 600;
+	letter-spacing: 0.06em;
+	text-transform: uppercase;
+	color: var(--muted);
+}
+
+.tile iframe {
+	flex: 1;
+	width: 100%;
+	border: 0;
+	background: var(--surface-2);
+}
+
+@media (min-width: 720px) {
+	.grid { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+}

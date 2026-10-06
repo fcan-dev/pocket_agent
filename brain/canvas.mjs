@@ -4,7 +4,7 @@
 // WebView fetches them. Two rules follow from that, and neither is an optimisation:
 //   - nothing outside the canvas root is reachable (traversal, absolute paths)
 //   - no dotfile is ever served, so .git (which holds the remote URL) cannot leak
-import { readFileSync, statSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, statSync } from "node:fs";
 import { extname, join, resolve, sep } from "node:path";
 
 const CONTENT_TYPES = {
@@ -77,6 +77,61 @@ export function resolveCanvasPath(root, urlPath) {
 
 	// A path that names a directory serves that directory's index.
 	return decoded.endsWith("/") ? join(absolute, "index.html") : absolute;
+}
+
+/**
+ * Copy the bundled starter into the canvas root, once. An existing board is never
+ * overwritten: the shell seeds a sane first screen, then the agent owns the file.
+ * Only the top level is copied, and `apps/` is left alone.
+ */
+export function ensureCanvasSeeded(root, starterDir) {
+	mkdirSync(root, { recursive: true });
+	const files = [];
+	for (const name of readdirSync(starterDir)) {
+		const source = join(starterDir, name);
+		if (statSync(source).isDirectory()) continue;
+		const target = join(root, name);
+		if (existsSync(target)) continue;
+		copyFileSync(source, target);
+		files.push(name);
+	}
+	return { seeded: files.length > 0, files };
+}
+
+/**
+ * Read every widget manifest under `<root>/apps`. A malformed or missing app.json
+ * drops that one tile and leaves the rest of the board working, because the agent
+ * writes these files unattended.
+ */
+export function listCanvasApps(root) {
+	const appsDir = join(root, "apps");
+	let names;
+	try {
+		names = readdirSync(appsDir);
+	} catch {
+		return [];
+	}
+
+	const apps = [];
+	for (const name of names.sort()) {
+		if (name.startsWith(".")) continue;
+		if (!statSync(join(appsDir, name)).isDirectory()) continue;
+		try {
+			const raw = readFileSync(join(appsDir, name, "app.json"), "utf8");
+			const manifest = JSON.parse(raw);
+			if (typeof manifest?.name !== "string" || manifest.name.length === 0) continue;
+			const size = ["1x1", "2x1", "2x2"].includes(manifest.size) ? manifest.size : "1x1";
+			apps.push({
+				slug: name,
+				name: manifest.name,
+				icon: typeof manifest.icon === "string" ? manifest.icon : "",
+				size,
+			});
+		} catch {
+			// A missing or malformed manifest means this tile is skipped, not that the board fails.
+		}
+	}
+	return apps;
 }
 
 function sendNotFound(res) {

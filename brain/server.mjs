@@ -14,7 +14,7 @@ import { createServer } from "node:http";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { serveCanvasRequest } from "./canvas.mjs";
+import { ensureCanvasSeeded, listCanvasApps, serveCanvasRequest } from "./canvas.mjs";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { createModels } from "@earendil-works/pi-ai/models";
 import { anthropicProvider } from "@earendil-works/pi-ai/providers/anthropic";
@@ -53,6 +53,8 @@ const CANVAS_DIR = process.env.CANVAS_DIR ?? join(DATA_DIR, "canvas");
 const SHELL = process.env.SHELL_PATH ?? "/system/bin/sh";
 mkdirSync(WORKSPACE, { recursive: true });
 mkdirSync(CANVAS_DIR, { recursive: true });
+// Seed a sane first screen once. An existing board is never overwritten.
+ensureCanvasSeeded(CANVAS_DIR, join(dirname(fileURLToPath(import.meta.url)), "starter"));
 
 /** provider id -> env var the built-in provider factory reads. */
 const ENV_BY_PROVIDER = {
@@ -198,6 +200,11 @@ async function repoSummary() {
 
 const server = createServer(async (req, res) => {
 	try {
+		// The board reads this to know which tiles to render.
+		if (req.method === "GET" && (req.url ?? "").split("?")[0] === "/canvas/apps.json") {
+			return json(res, 200, { apps: listCanvasApps(CANVAS_DIR) });
+		}
+
 		// Canvas files are served before anything else, since they are the hot path.
 		if (serveCanvasRequest(CANVAS_DIR, req.url ?? "/", res)) return;
 
