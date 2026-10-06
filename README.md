@@ -43,8 +43,9 @@ private GitHub repo (this repo)
 - [x] **A real model round-trip on-device** (verified with the user's API key)
 - [x] **The agent has coding tools** (`read`/`write`/`edit`/`bash`) working against a git clone of this repo, on the phone
 - [x] **Review → commit → push from the app** (isomorphic-git, so no git binary is needed on Android)
-- [ ] In-app "update available" from GitHub Releases
+- [x] **In-app updates** — CI publishes a rolling `latest` release and the app installs it itself
 - [ ] Provider dropdown instead of a free-text field
+- [ ] Let the agent rebuild/reload on-device instead of waiting for CI
 
 ## How the bundled Node works
 
@@ -89,6 +90,18 @@ is just editing files there. The loop:
 Git runs in-process via isomorphic-git (`brain/git.mjs`), so Android needs no git binary. The
 `bash` tool uses `/system/bin/sh`, since Android ships no bash. `GET /selftest` verifies the
 execution environment (shell + file I/O) on any device.
+
+## Updating itself
+
+CI publishes a rolling **`latest`** release whose asset is named
+`pocket-agent-<versionCode>.apk`. The app polls it, and when the published versionCode is higher
+than the installed one it shows an **"Update available · build N"** banner. Tapping **Install**
+downloads the APK (following GitHub's signed redirect by hand, because the repo is private) and
+hands it to the system installer. Android requires one-time consent for "install unknown apps";
+the app detects that and opens the right settings screen.
+
+So the whole loop is: chat → the agent edits its own source → review → commit → push → GitHub
+Actions builds and publishes → the app offers the update → tap Install.
 
 ## Build
 
