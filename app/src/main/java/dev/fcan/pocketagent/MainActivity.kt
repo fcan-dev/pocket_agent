@@ -27,6 +27,7 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -35,9 +36,13 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 class MainActivity : ComponentActivity() {
 	override fun onCreate(savedInstanceState: Bundle?) {
@@ -59,36 +64,48 @@ data class Msg(val from: String, val text: String)
 fun PocketAgentApp() {
 	val context = LocalContext.current
 	val store = remember { SettingsStore(context) }
-	val initial = remember { store.load() }
 
-	var settings by remember { mutableStateOf(initial) }
-	var showSettings by remember { mutableStateOf(!initial.isConfigured) }
-	var messages by remember {
-		mutableStateOf(
-			listOf(
-				Msg(
-					"agent",
-					if (initial.isConfigured) "Ready. Talk to me."
-					else "Hi. Open Settings and connect a model endpoint to start.",
-				),
-			),
-		)
-	}
+	var settings by remember { mutableStateOf(store.load()) }
+	var showSettings by remember { mutableStateOf(false) }
+	var messages by remember { mutableStateOf(listOf(Msg("agent", "Talk to me."))) }
 	var input by remember { mutableStateOf("") }
 	var busy by remember { mutableStateOf(false) }
+	var health by remember { mutableStateOf<Health?>(null) }
+	var startNote by remember { mutableStateOf("starting…") }
+	var logTail by remember { mutableStateOf("") }
+	var restartKey by remember { mutableStateOf(0) }
 	val scope = rememberCoroutineScope()
+
+	// Start the bundled Node brain once, then keep checking whether it answers.
+	LaunchedEffect(settings.brainUrl, restartKey) {
+		health = null
+		startNote = withContext(Dispatchers.IO) { BrainProcess.start(context) }
+		while (true) {
+			health = Brain.health(settings.brainUrl)
+			logTail = withContext(Dispatchers.IO) { BrainProcess.tailLog(context) }
+			delay(2000)
+		}
+	}
 
 	Scaffold(
 		topBar = {
 			TopAppBar(
 				title = { Text("Pocket Agent") },
-				actions = {
-					TextButton(onClick = { showSettings = true }) { Text("Settings") }
-				},
+				actions = { TextButton(onClick = { showSettings = true }) { Text("Settings") } },
 			)
 		},
 	) { padding ->
 		Column(modifier = Modifier.padding(padding).fillMaxSize()) {
+			BrainStatus(
+				health = health,
+				startNote = startNote,
+				logTail = logTail,
+				onRestart = {
+					BrainProcess.stop()
+					restartKey += 1
+				},
+			)
+
 			LazyColumn(
 				modifier = Modifier.weight(1f).fillMaxWidth().padding(horizontal = 12.dp),
 				verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -119,7 +136,7 @@ fun PocketAgentApp() {
 							val reply = try {
 								Brain.chat(settings, text)
 							} catch (e: Exception) {
-								"Could not reach the brain (${settings.brainUrl}). ${e.message}"
+								"Could not reach the brain. ${e.message}"
 							}
 							messages = messages + Msg("agent", reply)
 							busy = false
@@ -142,6 +159,37 @@ fun PocketAgentApp() {
 				showSettings = false
 			},
 		)
+	}
+}
+
+@Composable
+fun BrainStatus(health: Health?, startNote: String, logTail: String, onRestart: () -> Unit) {
+	val ok = health != null
+	val label = if (ok) "Brain running · ${health.node} · pid ${health.pid}" else "Brain not responding"
+	val tone = if (ok) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.errorContainer
+
+	Column(
+		modifier = Modifier
+			.fillMaxWidth()
+			.padding(horizontal = 12.dp, vertical = 6.dp)
+			.background(tone, RoundedCornerShape(10.dp))
+			.padding(10.dp),
+	) {
+		Row(verticalAlignment = Alignment.CenterVertically) {
+			Text(label, modifier = Modifier.weight(1f), style = MaterialTheme.typography.labelLarge)
+			TextButton(onClick = onRestart) { Text("Restart") }
+		}
+		if (!ok) {
+			Text("launch: $startNote", style = MaterialTheme.typography.labelSmall)
+			if (logTail.isNotBlank()) {
+				Text(
+					logTail,
+					style = MaterialTheme.typography.labelSmall,
+					fontFamily = FontFamily.Monospace,
+					modifier = Modifier.padding(top = 4.dp),
+				)
+			}
+		}
 	}
 }
 

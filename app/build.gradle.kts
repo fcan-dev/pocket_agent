@@ -32,6 +32,14 @@ android {
 	buildFeatures {
 		compose = true
 	}
+
+	// The bundled Node runtime is executed as a file, so the native libs must be
+	// extracted to disk (Android 6+ otherwise maps them straight from the APK).
+	packaging {
+		jniLibs {
+			useLegacyPackaging = true
+		}
+	}
 }
 
 kotlin {

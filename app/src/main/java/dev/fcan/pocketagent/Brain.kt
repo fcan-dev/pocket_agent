@@ -7,17 +7,46 @@ import java.io.BufferedReader
 import java.net.HttpURLConnection
 import java.net.URL
 
-/** Talks to the pi-durable brain running on the phone (Termux) at [Settings.brainUrl]. */
+data class Health(val node: String, val pid: Int, val bundled: Boolean, val uptimeMs: Long)
+
+/** Talks to the brain running on the phone at [Settings.brainUrl]. */
 object Brain {
-	suspend fun chat(settings: Settings, message: String): String = withContext(Dispatchers.IO) {
-		val url = URL("${settings.brainUrl.trimEnd('/')}/chat")
-		val conn = (url.openConnection() as HttpURLConnection).apply {
-			requestMethod = "POST"
-			connectTimeout = 15_000
-			readTimeout = 300_000
-			doOutput = true
+	private fun open(url: String, method: String, readTimeoutMs: Int): HttpURLConnection =
+		(URL(url).openConnection() as HttpURLConnection).apply {
+			requestMethod = method
+			connectTimeout = 5_000
+			readTimeout = readTimeoutMs
 			setRequestProperty("Content-Type", "application/json")
 		}
+
+	private fun read(conn: HttpURLConnection): Pair<Int, String> {
+		val code = conn.responseCode
+		val stream = if (code in 200..299) conn.inputStream else conn.errorStream
+		return code to (stream?.bufferedReader()?.use(BufferedReader::readText).orEmpty())
+	}
+
+	suspend fun health(baseUrl: String): Health? = withContext(Dispatchers.IO) {
+		val conn = open("${baseUrl.trimEnd('/')}/health", "GET", 3_000)
+		try {
+			val (code, text) = read(conn)
+			if (code !in 200..299) return@withContext null
+			val json = JSONObject(text)
+			if (!json.optBoolean("ok")) return@withContext null
+			Health(
+				node = json.optString("node", "?"),
+				pid = json.optInt("pid", -1),
+				bundled = json.optBoolean("bundled", false),
+				uptimeMs = json.optLong("uptimeMs", 0),
+			)
+		} catch (t: Throwable) {
+			null
+		} finally {
+			conn.disconnect()
+		}
+	}
+
+	suspend fun chat(settings: Settings, message: String): String = withContext(Dispatchers.IO) {
+		val conn = open("${settings.brainUrl.trimEnd('/')}/chat", "POST", 300_000).apply { doOutput = true }
 		try {
 			val body = JSONObject()
 				.put("message", message)
@@ -27,9 +56,7 @@ object Brain {
 				.toString()
 			conn.outputStream.use { it.write(body.toByteArray()) }
 
-			val code = conn.responseCode
-			val stream = if (code in 200..299) conn.inputStream else conn.errorStream
-			val text = stream?.bufferedReader()?.use(BufferedReader::readText).orEmpty()
+			val (code, text) = read(conn)
 			if (code !in 200..299) error("brain returned HTTP $code: $text")
 			JSONObject(text).optString("reply", text)
 		} finally {
