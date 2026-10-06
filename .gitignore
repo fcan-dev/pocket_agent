@@ -19,5 +19,8 @@ brain/ran.marker
 app/src/main/jniLibs/
 .cache/
 
+# Signing key — NEVER commit this (it is the identity of the app)
+keys/
+
 # OS
 .DS_Store

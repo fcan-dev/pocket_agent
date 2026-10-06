@@ -6,6 +6,11 @@ plugins {
 	id("org.jetbrains.kotlin.plugin.compose")
 }
 
+// A stable key is what lets a new APK install over the old one *without* wiping
+// the brain's data. CI provides it via SIGNING_KEYSTORE; without it we fall back
+// to the throwaway debug key, which cannot update an installed app.
+val stableKeystore = System.getenv("SIGNING_KEYSTORE")
+
 android {
 	namespace = "dev.fcan.pocketagent"
 	compileSdk = 36
@@ -14,13 +19,29 @@ android {
 		applicationId = "dev.fcan.pocketagent"
 		minSdk = 26
 		targetSdk = 36
-		versionCode = 1
+		// Monotonic so the package installer accepts each new build as an update.
+		versionCode = System.getenv("VERSION_CODE")?.toIntOrNull() ?: 1
 		versionName = "0.1.0"
 	}
 
+	signingConfigs {
+		if (stableKeystore != null) {
+			create("stable") {
+				storeFile = file(stableKeystore)
+				storePassword = System.getenv("SIGNING_STORE_PASSWORD")
+				keyAlias = System.getenv("SIGNING_KEY_ALIAS")
+				keyPassword = System.getenv("SIGNING_KEY_PASSWORD")
+			}
+		}
+	}
+
 	buildTypes {
-		release {
+		getByName("debug") {
+			if (stableKeystore != null) signingConfig = signingConfigs.getByName("stable")
+		}
+		getByName("release") {
 			isMinifyEnabled = false
+			if (stableKeystore != null) signingConfig = signingConfigs.getByName("stable")
 		}
 	}
 
