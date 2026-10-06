@@ -23,10 +23,7 @@ data class Health(
 	val build: String,
 )
 
-data class RepoFile(val path: String, val state: String)
-
 data class RepoStatus(val cloned: Boolean, val branch: String?, val files: List<RepoFile>)
-
 /** Talks to the brain running on the phone at [Settings.brainUrl]. */
 object Brain {
 	private fun open(url: String, method: String, readTimeoutMs: Int): HttpURLConnection =
@@ -108,27 +105,37 @@ object Brain {
 		runCatching { parseItems(call(baseUrl, "/canvas/manifest.json", "GET", null, 8_000)) }
 			.getOrDefault(emptyList())
 
-	suspend fun repoStatus(baseUrl: String): RepoStatus {
-		val json = JSONObject(call(baseUrl, "/repo/status", "GET"))
+	suspend fun repoStatus(baseUrl: String, target: RepoTarget): RepoSummary {
+		val json = JSONObject(call(baseUrl, "/repo/${target.slug}/status", "GET"))
 		val files = json.optJSONArray("files") ?: JSONArray()
-		return RepoStatus(
+		return RepoSummary(
+			target = target,
 			cloned = json.optBoolean("cloned", false),
 			branch = json.optString("branch").ifBlank { null },
-			files = (0 until files.length()).map { i ->
-				val f = files.getJSONObject(i)
-				RepoFile(f.optString("path"), f.optString("state"))
+			hasRemote = json.optBoolean("hasRemote", false),
+			files = (0 until files.length()).map { index ->
+				val file = files.getJSONObject(index)
+				RepoFile(file.optString("path"), file.optString("state"))
 			},
 		)
 	}
 
-	suspend fun repoDiff(baseUrl: String): String = call(baseUrl, "/repo/diff", "GET", null, 60_000)
+	suspend fun repoDiff(baseUrl: String, target: RepoTarget): String =
+		call(baseUrl, "/repo/${target.slug}/diff", "GET", null, 60_000)
 
-	suspend fun repoClone(baseUrl: String, url: String, token: String): String =
-		call(baseUrl, "/repo/clone", "POST", JSONObject().put("url", url).put("token", token), 300_000)
+	suspend fun repoClone(baseUrl: String, target: RepoTarget, url: String, token: String): String =
+		call(
+			baseUrl,
+			"/repo/${target.slug}/clone",
+			"POST",
+			JSONObject().put("url", url).put("token", token),
+			300_000,
+		)
 
-	suspend fun repoCommit(baseUrl: String, message: String): String =
-		call(baseUrl, "/repo/commit", "POST", JSONObject().put("message", message))
+	suspend fun repoCommit(baseUrl: String, target: RepoTarget, message: String): String =
+		call(baseUrl, "/repo/${target.slug}/commit", "POST", JSONObject().put("message", message))
 
-	suspend fun repoPush(baseUrl: String, token: String): String =
-		call(baseUrl, "/repo/push", "POST", JSONObject().put("token", token), 300_000)
+	/** Returns the pushed ref. The shell lane's reply is what the build poller watches. */
+	suspend fun repoPush(baseUrl: String, target: RepoTarget, token: String): String =
+		call(baseUrl, "/repo/${target.slug}/push", "POST", JSONObject().put("token", token), 300_000)
 }

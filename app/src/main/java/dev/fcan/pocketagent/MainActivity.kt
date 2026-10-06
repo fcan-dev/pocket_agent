@@ -90,6 +90,9 @@ fun PocketAgentApp() {
 	var logTail by remember { mutableStateOf("") }
 	var restartKey by remember { mutableStateOf(0) }
 	var dragged by remember { mutableStateOf(0f) }
+	var shellSummary by remember { mutableStateOf<RepoSummary?>(null) }
+	var canvasSummary by remember { mutableStateOf<RepoSummary?>(null) }
+	var repoTick by remember { mutableStateOf(0) }
 
 	val sidebar = remember { SidebarState() }
 	val scope = rememberCoroutineScope()
@@ -140,6 +143,18 @@ fun PocketAgentApp() {
 			}
 			messages = messages + Msg("agent", reply)
 			busy = false
+		}
+	}
+
+	// Both lanes, polled while the sidebar is open. The strip is a state of the sidebar,
+	// so there is no reason to watch the repos when nobody is looking at it.
+	LaunchedEffect(settings.brainUrl, repoTick, sidebar.isOpen) {
+		while (sidebar.isOpen) {
+			runCatching { Brain.repoStatus(settings.brainUrl, RepoTarget.Shell) }.getOrNull()
+				?.let { shellSummary = it }
+			runCatching { Brain.repoStatus(settings.brainUrl, RepoTarget.Canvas) }.getOrNull()
+				?.let { canvasSummary = it }
+			delay(4_000)
 		}
 	}
 
@@ -214,6 +229,10 @@ fun PocketAgentApp() {
 					messages = messages,
 					input = input,
 					busy = busy,
+					baseUrl = settings.brainUrl,
+					repoToken = settings.repoToken,
+					summaries = listOfNotNull(shellSummary, canvasSummary),
+					onRepoChanged = { repoTick += 1 },
 					onInput = { input = it },
 					onSend = { send() },
 					onRestart = {

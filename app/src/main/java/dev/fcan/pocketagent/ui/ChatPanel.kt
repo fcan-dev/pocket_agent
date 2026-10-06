@@ -33,7 +33,9 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import dev.fcan.pocketagent.Health
 import dev.fcan.pocketagent.Msg
+import dev.fcan.pocketagent.RepoSummary
 import dev.fcan.pocketagent.Update
+import dev.fcan.pocketagent.pushStripVisible
 
 /**
  * Whether the sidebar is showing.
@@ -72,6 +74,10 @@ fun ChatPanel(
 	messages: List<Msg>,
 	input: String,
 	busy: Boolean,
+	baseUrl: String,
+	repoToken: String,
+	summaries: List<RepoSummary>,
+	onRepoChanged: () -> Unit,
 	onInput: (String) -> Unit,
 	onSend: () -> Unit,
 	onRestart: () -> Unit,
@@ -108,6 +114,17 @@ fun ChatPanel(
 			verticalArrangement = Arrangement.spacedBy(10.dp),
 		) {
 			items(messages) { message -> MessageBubble(message) }
+		}
+
+		// Both lanes, in order of consequence: the shell one builds an APK, so it comes
+		// first. Each appears only when its repo actually has something to push.
+		summaries.filter { pushStripVisible(it) }.forEach { summary ->
+			PushStrip(
+				baseUrl = baseUrl,
+				summary = summary,
+				token = repoToken,
+				onChanged = onRepoChanged,
+			)
 		}
 
 		Row(
