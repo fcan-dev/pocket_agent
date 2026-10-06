@@ -15,6 +15,7 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { ensureCanvasSeeded, listCanvasApps, serveCanvasRequest } from "./canvas.mjs";
+import { createSseHub, createWatcher } from "./reload.mjs";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { createModels } from "@earendil-works/pi-ai/models";
 import { anthropicProvider } from "@earendil-works/pi-ai/providers/anthropic";
@@ -198,11 +199,23 @@ async function repoSummary() {
 	return { cloned, branch: cloned ? await repo.branch({ dir: WORKSPACE }) : undefined, files };
 }
 
+const sse = createSseHub();
+const watcher = createWatcher({
+	root: CANVAS_DIR,
+	onChange: (path) => sse.broadcast("reload", { path }),
+});
+
 const server = createServer(async (req, res) => {
 	try {
 		// The board reads this to know which tiles to render.
 		if (req.method === "GET" && (req.url ?? "").split("?")[0] === "/canvas/apps.json") {
 			return json(res, 200, { apps: listCanvasApps(CANVAS_DIR) });
+		}
+
+		// Live reload channel. The injected client subscribes here.
+		if (req.method === "GET" && (req.url ?? "").split("?")[0] === "/canvas/events") {
+			sse.subscribe(res);
+			return;
 		}
 
 		// Canvas files are served before anything else, since they are the hot path.
