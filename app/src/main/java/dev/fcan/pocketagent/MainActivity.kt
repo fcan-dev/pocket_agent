@@ -2,27 +2,26 @@ package dev.fcan.pocketagent
 
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.Button
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -32,11 +31,19 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.font.FontFamily
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import dev.fcan.pocketagent.ui.Accent
+import dev.fcan.pocketagent.ui.CanvasScreen
+import dev.fcan.pocketagent.ui.ChatPanel
+import dev.fcan.pocketagent.ui.Outline
 import dev.fcan.pocketagent.ui.PocketAgentTheme
+import dev.fcan.pocketagent.ui.ShapeScale
+import dev.fcan.pocketagent.ui.SidebarState
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -55,15 +62,23 @@ class MainActivity : ComponentActivity() {
 
 data class Msg(val from: String, val text: String)
 
-@OptIn(ExperimentalMaterial3Api::class)
+/**
+ * One screen, plus a sidebar over it.
+ *
+ * Material's navigation drawer is start-edge only, so the sidebar is a small
+ * hand-rolled overlay instead: it enters from the trailing edge, which is what the
+ * design calls for, and the canvas underneath is never recreated, so opening the chat
+ * does not disturb whatever an item was doing.
+ */
 @Composable
 fun PocketAgentApp() {
 	val context = LocalContext.current
 	val store = remember { SettingsStore(context) }
+	val configuration = LocalConfiguration.current
+	val sidebarWidth = (configuration.screenWidthDp * 0.88f).dp
 
 	var settings by remember { mutableStateOf(store.load()) }
 	var showSettings by remember { mutableStateOf(false) }
-	var showChanges by remember { mutableStateOf(false) }
 	var update by remember { mutableStateOf<Update?>(null) }
 	var updateBusy by remember { mutableStateOf(false) }
 	var updateNote by remember { mutableStateOf("") }
@@ -74,14 +89,22 @@ fun PocketAgentApp() {
 	var startNote by remember { mutableStateOf("starting…") }
 	var logTail by remember { mutableStateOf("") }
 	var restartKey by remember { mutableStateOf(0) }
+	var dragged by remember { mutableStateOf(0f) }
+
+	val sidebar = remember { SidebarState() }
 	val scope = rememberCoroutineScope()
 
-	// Attach to a brain that is already running; otherwise start the bundled one.
+	// Attach to a brain of this build; otherwise reap any older one and start fresh.
+	// An app update leaves the previous brain process alive, and it is running old code.
 	LaunchedEffect(settings.brainUrl, restartKey) {
 		health = null
 		startNote = withContext(Dispatchers.IO) {
-			if (Brain.health(settings.brainUrl) != null) "attached to the running brain"
-			else BrainProcess.start(context)
+			val running = Brain.health(settings.brainUrl)
+			if (running != null && BrainProcess.isCurrentBuild(context, running.build)) {
+				"attached to the running brain"
+			} else {
+				BrainProcess.start(context)
+			}
 		}
 		while (true) {
 			health = Brain.health(settings.brainUrl)
@@ -100,33 +123,103 @@ fun PocketAgentApp() {
 		}
 	}
 
-	Scaffold(
-		topBar = {
-			TopAppBar(
-				title = { Text("Pocket Agent") },
-				actions = {
-					TextButton(onClick = { showChanges = true }) { Text("Changes") }
-					TextButton(onClick = { showSettings = true }) { Text("Settings") }
-				},
-			)
-		},
-	) { padding ->
-		Column(modifier = Modifier.padding(padding).fillMaxSize()) {
-			BrainStatus(
-				health = health,
-				startNote = startNote,
-				logTail = logTail,
-				onRestart = {
-					BrainProcess.stop()
-					restartKey += 1
-				},
-			)
+	fun send() {
+		val text = input.trim()
+		if (text.isEmpty() || busy) return
+		input = ""
+		messages = messages + Msg("you", text)
+		busy = true
+		scope.launch {
+			val reply = when {
+				settings.apiKey.isBlank() -> "Add your API key in Settings first."
+				else -> try {
+					Brain.chat(settings, text)
+				} catch (e: Exception) {
+					e.message ?: e.toString()
+				}
+			}
+			messages = messages + Msg("agent", reply)
+			busy = false
+		}
+	}
 
-			update?.let { pending ->
-				UpdateBanner(
-					update = pending,
-					busy = updateBusy,
-					note = updateNote,
+	BackHandler(enabled = sidebar.isOpen) { sidebar.close() }
+
+	Box(modifier = Modifier.fillMaxSize().background(dev.fcan.pocketagent.ui.Background)) {
+		CanvasScreen(brainUrl = settings.brainUrl)
+
+		// The handle: tap opens the sidebar, drag from the edge opens it too.
+		if (!sidebar.isOpen) {
+			Box(
+				modifier = Modifier
+					.align(Alignment.CenterEnd)
+					.fillMaxHeight()
+					.width(24.dp)
+					.pointerInput(Unit) {
+						detectHorizontalDragGestures(
+							onDragEnd = {
+								if (dragged < -40f) sidebar.open()
+								dragged = 0f
+							},
+							onHorizontalDrag = { _, amount -> dragged += amount },
+						)
+					},
+				contentAlignment = Alignment.CenterEnd,
+			) {
+				Box(
+					modifier = Modifier
+						.padding(end = 6.dp)
+						.width(5.dp)
+						.height(52.dp)
+						.clip(ShapeScale.pill)
+						.background(Outline)
+						.clickable(
+							interactionSource = remember { MutableInteractionSource() },
+							indication = null,
+						) { sidebar.open() },
+				)
+			}
+		}
+
+		AnimatedVisibility(
+			visible = sidebar.isOpen,
+			enter = slideInHorizontally(
+				initialOffsetX = { it },
+				animationSpec = spring(dampingRatio = Spring.DampingRatioLowBouncy, stiffness = Spring.StiffnessMediumLow),
+			),
+			exit = slideOutHorizontally(
+				targetOffsetX = { it },
+				animationSpec = spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessMedium),
+			),
+			modifier = Modifier.fillMaxSize(),
+		) {
+			Box(modifier = Modifier.fillMaxSize()) {
+				// Scrim: the sidebar is dismissible by tapping away from it.
+				Box(
+					modifier = Modifier
+						.fillMaxSize()
+						.background(Color.Black.copy(alpha = 0.5f))
+						.clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {
+							sidebar.close()
+						},
+				)
+
+				ChatPanel(
+					health = health,
+					startNote = startNote,
+					logTail = logTail,
+					update = update,
+					updateBusy = updateBusy,
+					updateNote = updateNote,
+					messages = messages,
+					input = input,
+					busy = busy,
+					onInput = { input = it },
+					onSend = { send() },
+					onRestart = {
+						BrainProcess.stop()
+						restartKey += 1
+					},
 					onInstall = {
 						updateBusy = true
 						updateNote = ""
@@ -136,6 +229,7 @@ fun PocketAgentApp() {
 									Updater.openInstallSettings(context)
 									"Allow installs from Pocket Agent, then tap Install again."
 								} else {
+									val pending = update ?: return@runCatching "Nothing to install."
 									val apk = Updater.download(context, settings.repoUrl, settings.repoToken, pending)
 									Updater.install(context, apk)
 									"Opening the installer..."
@@ -144,51 +238,12 @@ fun PocketAgentApp() {
 							updateBusy = false
 						}
 					},
+					onOpenSettings = { showSettings = true },
+					modifier = Modifier
+						.align(Alignment.CenterEnd)
+						.width(sidebarWidth)
+						.fillMaxHeight(),
 				)
-			}
-
-			LazyColumn(
-				modifier = Modifier.weight(1f).fillMaxWidth().padding(horizontal = 12.dp),
-				verticalArrangement = Arrangement.spacedBy(8.dp),
-			) {
-				items(messages) { m -> MessageBubble(m) }
-			}
-
-			Row(
-				modifier = Modifier.fillMaxWidth().padding(12.dp),
-				verticalAlignment = Alignment.CenterVertically,
-			) {
-				OutlinedTextField(
-					value = input,
-					onValueChange = { input = it },
-					modifier = Modifier.weight(1f),
-					placeholder = { Text("Message") },
-					enabled = !busy,
-				)
-				Spacer(Modifier.width(8.dp))
-				Button(
-					enabled = !busy && input.isNotBlank(),
-					onClick = {
-						val text = input.trim()
-						input = ""
-						messages = messages + Msg("you", text)
-						busy = true
-						scope.launch {
-							val reply = when {
-								settings.apiKey.isBlank() -> "Add your API key in Settings first."
-								else -> try {
-									Brain.chat(settings, text)
-								} catch (e: Exception) {
-									e.message ?: e.toString()
-								}
-							}
-							messages = messages + Msg("agent", reply)
-							busy = false
-						}
-					},
-				) {
-					Text(if (busy) "..." else "Send")
-				}
 			}
 		}
 	}
@@ -197,119 +252,11 @@ fun PocketAgentApp() {
 		SettingsDialog(
 			initial = settings,
 			onDismiss = { showSettings = false },
-			onSave = { s ->
-				store.save(s)
-				settings = s
+			onSave = { updated ->
+				store.save(updated)
+				settings = updated
 				showSettings = false
 			},
 		)
-	}
-
-	if (showChanges) {
-		ChangesDialog(
-			baseUrl = settings.brainUrl,
-			repoUrl = settings.repoUrl,
-			token = settings.repoToken,
-			onDismiss = { showChanges = false },
-			onChanged = { restartKey += 1 },
-			onTokenSaved = { saved ->
-				val next = settings.copy(repoToken = saved)
-				store.save(next)
-				settings = next
-			},
-		)
-	}
-}
-
-@Composable
-fun BrainStatus(health: Health?, startNote: String, logTail: String, onRestart: () -> Unit) {
-	val ok = health != null
-	val label = when {
-		!ok -> "Brain not responding"
-		!health.keySet -> "Brain running · ${health.node} · no API key"
-		else -> "Brain running · ${health.node} · ${health.provider}/${health.model}"
-	}
-	val tone = if (ok) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.errorContainer
-
-	Column(
-		modifier = Modifier
-			.fillMaxWidth()
-			.padding(horizontal = 12.dp, vertical = 6.dp)
-			.background(tone, RoundedCornerShape(10.dp))
-			.padding(10.dp),
-	) {
-		Row(verticalAlignment = Alignment.CenterVertically) {
-			Text(label, modifier = Modifier.weight(1f), style = MaterialTheme.typography.labelLarge)
-			TextButton(onClick = onRestart) { Text("Restart") }
-		}
-		if (ok) {
-			val repoLine = if (health.repoCloned) {
-				"repo: ${health.repoBranch ?: "?"} · " +
-					if (health.changedFiles == 0) "no changes" else "${health.changedFiles} changed"
-			} else {
-				"repo: not cloned — open Changes"
-			}
-			Text(repoLine, style = MaterialTheme.typography.labelSmall)
-		}
-		if (!ok) {
-			Text("launch: $startNote", style = MaterialTheme.typography.labelSmall)
-			if (logTail.isNotBlank()) {
-				Text(
-					logTail,
-					style = MaterialTheme.typography.labelSmall,
-					fontFamily = FontFamily.Monospace,
-					modifier = Modifier.padding(top = 4.dp),
-				)
-			}
-		}
-	}
-}
-
-@Composable
-fun UpdateBanner(update: Update, busy: Boolean, note: String, onInstall: () -> Unit) {
-	Column(
-		modifier = Modifier
-			.fillMaxWidth()
-			.padding(horizontal = 12.dp, vertical = 6.dp)
-			.background(MaterialTheme.colorScheme.tertiaryContainer, RoundedCornerShape(10.dp))
-			.padding(10.dp),
-	) {
-		Row(verticalAlignment = Alignment.CenterVertically) {
-			Text(
-				"Update available · build ${update.versionCode}",
-				modifier = Modifier.weight(1f),
-				style = MaterialTheme.typography.labelLarge,
-			)
-			Button(enabled = !busy, onClick = onInstall) { Text(if (busy) "..." else "Install") }
-		}
-		if (note.isNotBlank()) {
-			Text(note, style = MaterialTheme.typography.labelSmall)
-		}
-	}
-}
-
-@Composable
-fun MessageBubble(m: Msg) {
-	val isUser = m.from == "you"
-	Row(
-		modifier = Modifier.fillMaxWidth(),
-		horizontalArrangement = if (isUser) Arrangement.End else Arrangement.Start,
-	) {
-		Column(
-			modifier = Modifier
-				.background(
-					color = if (isUser) MaterialTheme.colorScheme.primaryContainer
-					else MaterialTheme.colorScheme.surfaceVariant,
-					shape = RoundedCornerShape(12.dp),
-				)
-				.padding(horizontal = 12.dp, vertical = 8.dp),
-		) {
-			Text(
-				text = if (isUser) "you" else "agent",
-				style = MaterialTheme.typography.labelSmall,
-				fontWeight = FontWeight.Bold,
-			)
-			Text(text = m.text, style = MaterialTheme.typography.bodyMedium)
-		}
 	}
 }

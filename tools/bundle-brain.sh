@@ -25,3 +25,12 @@ node_modules/.bin/esbuild server.mjs \
 	--outfile="$OUT" --log-level=warning
 
 echo "== brain bundle: $(du -h "$OUT" | cut -f1) -> $OUT"
+
+# The starter board is plain HTML/CSS/JS, so esbuild does not carry it: it is copied
+# beside the bundle and shipped as assets. Without this the brain looks for a starter
+# directory that is not on the device and the canvas never seeds.
+STARTER_OUT="$(dirname "$OUT")/starter"
+rm -rf "$STARTER_OUT"
+mkdir -p "$STARTER_OUT"
+cp -R "$BRAIN/starter/." "$STARTER_OUT/"
+echo "== starter board: $(ls "$STARTER_OUT" | tr '\n' ' ') -> $STARTER_OUT"

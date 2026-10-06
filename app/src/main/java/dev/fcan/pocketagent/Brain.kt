@@ -20,6 +20,7 @@ data class Health(
 	val repoCloned: Boolean,
 	val repoBranch: String?,
 	val changedFiles: Int,
+	val build: String,
 )
 
 data class RepoFile(val path: String, val state: String)
@@ -85,6 +86,7 @@ object Brain {
 				repoCloned = json.optBoolean("repoCloned", false),
 				repoBranch = json.optString("repoBranch").ifBlank { null },
 				changedFiles = json.optInt("changedFiles", 0),
+				build = json.optString("build", ""),
 			)
 		} catch (t: Throwable) {
 			null
@@ -99,6 +101,12 @@ object Brain {
 			.put("apiKey", settings.apiKey)
 		return JSONObject(call(settings.brainUrl, "/chat", "POST", body, 600_000)).optString("reply", "")
 	}
+
+	suspend fun canvasItems(baseUrl: String): List<CanvasItem> =
+		// A canvas that cannot read its manifest still draws: the empty state is a
+		// better answer than an exception on the only screen in the app.
+		runCatching { parseItems(call(baseUrl, "/canvas/manifest.json", "GET", null, 8_000)) }
+			.getOrDefault(emptyList())
 
 	suspend fun repoStatus(baseUrl: String): RepoStatus {
 		val json = JSONObject(call(baseUrl, "/repo/status", "GET"))

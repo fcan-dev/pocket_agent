@@ -20,17 +20,48 @@ object BrainProcess {
 	private fun dataDir(context: Context) = File(context.filesDir, "brain").apply { mkdirs() }
 	/** The agent's working directory. Once a repo is cloned, this is the repo root. */
 	fun workspaceDir(context: Context) = File(context.filesDir, "workspace").apply { mkdirs() }
+
+	/** The hot layer: everything on the canvas. Held directly under files/ so it sits
+	 * beside the brain rather than inside it, and survives replacing the brain build. */
+	fun canvasDir(context: Context) = File(context.filesDir, "canvas").apply { mkdirs() }
 	private fun logFile(context: Context) = File(dataDir(context), "brain.log")
 	private fun pidFile(context: Context) = File(dataDir(context), "brain.pid")
 
 	fun isRunning(): Boolean = process?.isAlive == true
 
+	/** The installed app's version code, which doubles as the brain's build id. */
+	fun currentBuild(context: Context): String =
+		runCatching {
+			val info = context.packageManager.getPackageInfo(context.packageName, 0)
+			(if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.P) info.longVersionCode else info.versionCode.toLong()).toString()
+		}.getOrDefault("unknown")
+
+	/**
+	 * A brain from a previous install keeps running across an app update, and it is
+	 * running the old code. Attaching to it would leave the new app talking to routes
+	 * that do not exist, so a mismatch means replace rather than reuse.
+	 */
+	fun isCurrentBuild(context: Context, healthBuild: String?): Boolean =
+		healthBuild != null && healthBuild == currentBuild(context)
+
 	private fun extractAssets(context: Context) {
 		val target = dataDir(context)
 		File(target, "boot.js").delete() // removed in v0.3.0
-		for (name in context.assets.list("brain").orEmpty()) {
-			context.assets.open("brain/$name").use { input ->
-				File(target, name).outputStream().use { input.copyTo(it) }
+		copyAssetTree(context, "brain", target)
+	}
+
+	/** Copies an asset directory recursively, so subdirectories like starter/ ship too. */
+	private fun copyAssetTree(context: Context, assetPath: String, target: File) {
+		target.mkdirs()
+		for (name in context.assets.list(assetPath).orEmpty()) {
+			val child = "$assetPath/$name"
+			val nested = context.assets.list(child).orEmpty()
+			if (nested.isEmpty()) {
+				context.assets.open(child).use { input ->
+					File(target, name).outputStream().use { input.copyTo(it) }
+				}
+			} else {
+				copyAssetTree(context, child, File(target, name))
 			}
 		}
 	}
@@ -74,6 +105,8 @@ object BrainProcess {
 			pb.environment()["LD_LIBRARY_PATH"] = nativeDir(context).absolutePath
 			pb.environment()["PORT"] = PORT.toString()
 			pb.environment()["WORKSPACE"] = workspaceDir(context).absolutePath
+			pb.environment()["CANVAS_DIR"] = canvasDir(context).absolutePath
+			pb.environment()["BRAIN_BUILD"] = currentBuild(context)
 			// Android has no bash; use the system shell for the agent's bash tool.
 			pb.environment()["SHELL_PATH"] = "/system/bin/sh"
 			val started = pb.start()

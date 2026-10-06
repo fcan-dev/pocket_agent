@@ -1,0 +1,135 @@
+package dev.fcan.pocketagent.ui
+
+import android.annotation.SuppressLint
+import android.webkit.WebResourceRequest
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.viewinterop.AndroidView
+import dev.fcan.pocketagent.CanvasItem
+import dev.fcan.pocketagent.canvasItemUrl
+import dev.fcan.pocketagent.isAllowedCanvasNavigation
+import dev.fcan.pocketagent.isKnownKind
+
+/**
+ * One thing on the canvas.
+ *
+ * A card carries the item's title as a small uppercase label and then its body. The
+ * body depends entirely on `kind`, which is the point: the shell draws what it knows
+ * and says so plainly when it does not, rather than rendering nothing.
+ */
+@Composable
+fun ItemTile(item: CanvasItem, brainUrl: String, modifier: Modifier = Modifier) {
+	Column(
+		modifier = modifier
+			.clip(ShapeScale.cardShape)
+			.background(CardSurface)
+			.border(1.dp, Outline, ShapeScale.cardShape),
+	) {
+		Text(
+			text = item.title.uppercase(),
+			style = MaterialTheme.typography.labelSmall,
+			color = TextMuted,
+			modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
+		)
+
+		Box(
+			modifier = Modifier
+				.fillMaxWidth()
+				.weight(1f)
+				.background(SurfaceColor),
+		) {
+			if (isKnownKind(item.kind)) {
+				WebItemView(url = canvasItemUrl(brainUrl, item.id), modifier = Modifier.fillMaxSize())
+			} else {
+				PendingKind(kind = item.kind)
+			}
+		}
+	}
+}
+
+/**
+ * An item whose kind this build does not know yet.
+ *
+ * This is a designed state, not a fallback: the agent is allowed to stage work that
+ * needs a newer build, and the tile names the kind so the waiting is legible.
+ */
+@Composable
+private fun PendingKind(kind: String) {
+	Column(
+		modifier = Modifier.fillMaxSize().padding(12.dp),
+		verticalArrangement = Arrangement.Center,
+	) {
+		Text(
+			text = "Needs a newer build",
+			style = MaterialTheme.typography.labelLarge,
+			color = TextMuted,
+		)
+		Text(
+			text = "This build does not know the \"$kind\" item yet.",
+			style = MaterialTheme.typography.bodyMedium,
+			color = TextFaint,
+			modifier = Modifier.padding(top = 4.dp),
+		)
+	}
+}
+
+/**
+ * The web body of an item.
+ *
+ * Loopback-only, no file access, no JavaScript bridge. A model writes what this loads,
+ * so the WebView is a boundary rather than a convenience.
+ */
+@SuppressLint("SetJavaScriptEnabled")
+@Composable
+fun WebItemView(url: String, modifier: Modifier = Modifier) {
+	AndroidView(
+		modifier = modifier,
+		factory = { context ->
+			WebView(context).apply {
+				settings.javaScriptEnabled = true
+				settings.domStorageEnabled = true
+				settings.allowFileAccess = false
+				settings.allowContentAccess = false
+				settings.setSupportZoom(false)
+				webViewClient = object : WebViewClient() {
+					override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean =
+						!isAllowedCanvasNavigation(request.url.toString())
+				}
+				// Loaded once, in the factory. Reloading on recomposition would drop the
+				// item's state every time the sidebar opens.
+				loadUrl(url)
+			}
+		},
+	)
+}
+
+/** A rounded placeholder block, used for the loading skeleton and empty states. */
+@Composable
+fun SkeletonBlock(modifier: Modifier = Modifier, shape: RoundedCornerShape = ShapeScale.cardShape) {
+	Box(
+		modifier = modifier
+			.clip(shape)
+			.background(CardSurface)
+			.border(1.dp, Outline, shape),
+	)
+}
+
+/** Convenience for callers that want the standard tile minimum height. */
+val TileMinHeight = 148.dp

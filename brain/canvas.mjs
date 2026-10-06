@@ -87,7 +87,15 @@ export function resolveCanvasPath(root, urlPath) {
 export function ensureCanvasSeeded(root, starterDir) {
 	mkdirSync(root, { recursive: true });
 	const files = [];
-	for (const name of readdirSync(starterDir)) {
+	let names;
+	try {
+		names = readdirSync(starterDir);
+	} catch {
+		// A missing starter is not fatal: the canvas simply starts blank. Crashing the
+		// whole brain because one optional directory is absent would be absurd.
+		return { seeded: false, files };
+	}
+	for (const name of names) {
 		const source = join(starterDir, name);
 		if (statSync(source).isDirectory()) continue;
 		const target = join(root, name);

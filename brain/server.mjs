@@ -57,6 +57,9 @@ const CONFIG_PATH = join(DATA_DIR, "config.json");
 const DB_PATH = join(DATA_DIR, "session.sqlite");
 const PID_PATH = join(DATA_DIR, "brain.pid");
 const PORT = Number(process.env.PORT ?? 8787);
+// Identifies the build this brain came from. The app compares it before deciding to
+// attach to an already-running brain, so an app update never talks to an old one.
+const BUILD = process.env.BRAIN_BUILD ?? "dev";
 const STARTED_AT = Date.now();
 
 // The agent's working directory. Once a repo is cloned it is the repo root, so
@@ -283,6 +286,7 @@ const server = createServer(async (req, res) => {
 			return json(res, 200, {
 				ok: true,
 				bundled: true,
+				build: BUILD,
 				node: process.version,
 				pid: process.pid,
 				uptimeMs: Date.now() - STARTED_AT,
@@ -415,4 +419,5 @@ server.listen(PORT, "127.0.0.1", () => {
 	console.log(`provider=${config.provider} model=${config.model} key=${config.apiKey ? "set" : "MISSING"}`);
 	console.log(`workspace=${WORKSPACE} shell=${SHELL}`);
 	console.log(`canvas=${CANVAS_DIR}`);
+	console.log(`build=${BUILD}`);
 });
