@@ -15,6 +15,7 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { ensureCanvasSeeded, listCanvasApps, serveCanvasRequest } from "./canvas.mjs";
+import { createWidgetStore } from "./kv.mjs";
 import { createSseHub, createWatcher } from "./reload.mjs";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { createModels } from "@earendil-works/pi-ai/models";
@@ -200,6 +201,7 @@ async function repoSummary() {
 }
 
 const sse = createSseHub();
+const widgetStore = createWidgetStore({ file: join(DATA_DIR, "widgets.json"), appsDir: join(CANVAS_DIR, "apps") });
 const watcher = createWatcher({
 	root: CANVAS_DIR,
 	onChange: (path) => sse.broadcast("reload", { path }),
@@ -216,6 +218,29 @@ const server = createServer(async (req, res) => {
 		if (req.method === "GET" && (req.url ?? "").split("?")[0] === "/canvas/events") {
 			sse.subscribe(res);
 			return;
+		}
+
+		// Per-widget storage, scoped by slug so one widget cannot read another's.
+		const kvMatch = /^\/canvas\/kv\/([^/?]+)(?:\/([^/?]+))?$/.exec((req.url ?? "").split("?")[0]);
+		if (kvMatch) {
+			const slug = decodeURIComponent(kvMatch[1]);
+			const key = kvMatch[2] === undefined ? undefined : decodeURIComponent(kvMatch[2]);
+			try {
+				if (req.method === "GET" && key === undefined) {
+					return json(res, 200, { values: widgetStore.get(slug) });
+				}
+				if (req.method === "PUT" && key !== undefined) {
+					const body = JSON.parse((await readBody(req)) || "{}");
+					return json(res, 200, { values: widgetStore.set(slug, key, body.value) });
+				}
+				if (req.method === "DELETE" && key !== undefined) {
+					widgetStore.remove(slug, key);
+					return json(res, 200, { values: widgetStore.get(slug) });
+				}
+				return json(res, 405, { error: "method not allowed" });
+			} catch (error) {
+				return json(res, 404, { error: error instanceof Error ? error.message : String(error) });
+			}
 		}
 
 		// Canvas files are served before anything else, since they are the hot path.
