@@ -13,6 +13,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
@@ -165,6 +166,8 @@ fun PocketAgentApp() {
 
 		// The handle: tap opens the sidebar, drag from the edge opens it too.
 		if (!sidebar.isOpen) {
+			val handleInteraction = remember { MutableInteractionSource() }
+			val pressed by handleInteraction.collectIsPressedAsState()
 			Box(
 				modifier = Modifier
 					.align(Alignment.CenterEnd)
@@ -184,14 +187,15 @@ fun PocketAgentApp() {
 				Box(
 					modifier = Modifier
 						.padding(end = 6.dp)
-						.width(5.dp)
+						// Press feedback on a control this thin cannot be a ripple; it has to be
+						// the thing itself changing. Thicker and amber while held.
+						.width(if (pressed) 8.dp else 5.dp)
 						.height(52.dp)
 						.clip(ShapeScale.pill)
-						.background(Outline)
-						.clickable(
-							interactionSource = remember { MutableInteractionSource() },
-							indication = null,
-						) { sidebar.open() },
+						.background(if (pressed) Accent else Outline)
+						.clickable(interactionSource = handleInteraction, indication = null) {
+							sidebar.open()
+						},
 				)
 			}
 		}

@@ -157,7 +157,7 @@ fun PushStrip(
 						busy = false
 					}
 				},
-			) { Text(if (busy) "..." else "Commit") }
+			) { Text(if (busy) "Committing" else "Commit") }
 
 			TextButton(
 				enabled = !busy && canPush(summary),

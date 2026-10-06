@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+	<!-- Graphite, the same value the app's background uses, so the icon and the app
+	     read as one thing rather than a logo bolted onto a product. -->
+	<color name="ic_launcher_background">#0E0F11</color>
+</resources>

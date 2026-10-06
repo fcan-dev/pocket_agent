@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  The mark: a canvas with one thing placed on it.
+  Amber on graphite, drawn from two geometric paths so it stays legible at 48dp and
+  survives being flattened to a single colour on Android 13+ themed icons.
+-->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+	android:width="108dp"
+	android:height="108dp"
+	android:viewportWidth="108"
+	android:viewportHeight="108">
+
+	<!-- The canvas. -->
+	<path
+		android:strokeColor="#E8A33D"
+		android:strokeWidth="4"
+		android:strokeLineJoin="round"
+		android:pathData="M42,32 H66 A10,10 0 0 1 76,42 V66 A10,10 0 0 1 66,76 H42 A10,10 0 0 1 32,66 V42 A10,10 0 0 1 42,32 Z" />
+
+	<!-- One item on it. Filled, because it is placed, not outlined. Kept clear of the
+	     frame's inner edge so it reads as separate rather than merged into a corner. -->
+	<path
+		android:fillColor="#E8A33D"
+		android:pathData="M57,52 H63 A5,5 0 0 1 68,57 V63 A5,5 0 0 1 63,68 H57 A5,5 0 0 1 52,63 V57 A5,5 0 0 1 57,52 Z" />
+</vector>

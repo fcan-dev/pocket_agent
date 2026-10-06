@@ -151,7 +151,7 @@ fun ChatPanel(
 				onClick = onSend,
 				shape = ShapeScale.pill,
 			) {
-				Text(if (busy) "..." else "Send")
+				Text(if (busy) "Sending" else "Send")
 			}
 		}
 	}
@@ -223,7 +223,7 @@ private fun UpdateStrip(update: Update, busy: Boolean, note: String, onInstall: 
 				modifier = Modifier.weight(1f),
 			)
 			Button(enabled = !busy, onClick = onInstall, shape = ShapeScale.pill) {
-				Text(if (busy) "..." else "Install")
+				Text(if (busy) "Installing" else "Install")
 			}
 		}
 		if (note.isNotBlank()) {
