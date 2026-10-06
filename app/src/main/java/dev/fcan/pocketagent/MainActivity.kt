@@ -68,6 +68,9 @@ fun PocketAgentApp() {
 	var settings by remember { mutableStateOf(store.load()) }
 	var showSettings by remember { mutableStateOf(false) }
 	var showChanges by remember { mutableStateOf(false) }
+	var update by remember { mutableStateOf<Update?>(null) }
+	var updateBusy by remember { mutableStateOf(false) }
+	var updateNote by remember { mutableStateOf("") }
 	var messages by remember { mutableStateOf(listOf(Msg("agent", "Talk to me."))) }
 	var input by remember { mutableStateOf("") }
 	var busy by remember { mutableStateOf(false) }
@@ -88,6 +91,16 @@ fun PocketAgentApp() {
 			health = Brain.health(settings.brainUrl)
 			logTail = withContext(Dispatchers.IO) { BrainProcess.tailLog(context) }
 			delay(2000)
+		}
+	}
+
+	// Poll the rolling release so a new build can install itself.
+	LaunchedEffect(settings.repoUrl, settings.repoToken) {
+		while (true) {
+			runCatching { Updater.check(context, settings.repoUrl, settings.repoToken) }
+				.getOrNull()
+				?.let { update = it }
+			delay(60_000)
 		}
 	}
 
@@ -112,6 +125,31 @@ fun PocketAgentApp() {
 					restartKey += 1
 				},
 			)
+
+			update?.let { pending ->
+				UpdateBanner(
+					update = pending,
+					busy = updateBusy,
+					note = updateNote,
+					onInstall = {
+						updateBusy = true
+						updateNote = ""
+						scope.launch {
+							updateNote = runCatching {
+								if (!Updater.canInstall(context)) {
+									Updater.openInstallSettings(context)
+									"Allow installs from Pocket Agent, then tap Install again."
+								} else {
+									val apk = Updater.download(context, settings.repoUrl, settings.repoToken, pending)
+									Updater.install(context, apk)
+									"Opening the installer..."
+								}
+							}.getOrElse { it.message ?: "Update failed" }
+							updateBusy = false
+						}
+					},
+				)
+			}
 
 			LazyColumn(
 				modifier = Modifier.weight(1f).fillMaxWidth().padding(horizontal = 12.dp),
@@ -222,6 +260,29 @@ fun BrainStatus(health: Health?, startNote: String, logTail: String, onRestart: 
 					modifier = Modifier.padding(top = 4.dp),
 				)
 			}
+		}
+	}
+}
+
+@Composable
+fun UpdateBanner(update: Update, busy: Boolean, note: String, onInstall: () -> Unit) {
+	Column(
+		modifier = Modifier
+			.fillMaxWidth()
+			.padding(horizontal = 12.dp, vertical = 6.dp)
+			.background(MaterialTheme.colorScheme.tertiaryContainer, RoundedCornerShape(10.dp))
+			.padding(10.dp),
+	) {
+		Row(verticalAlignment = Alignment.CenterVertically) {
+			Text(
+				"Update available · build ${update.versionCode}",
+				modifier = Modifier.weight(1f),
+				style = MaterialTheme.typography.labelLarge,
+			)
+			Button(enabled = !busy, onClick = onInstall) { Text(if (busy) "..." else "Install") }
+		}
+		if (note.isNotBlank()) {
+			Text(note, style = MaterialTheme.typography.labelSmall)
 		}
 	}
 }

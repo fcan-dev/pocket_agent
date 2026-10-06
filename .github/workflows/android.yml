@@ -77,3 +77,18 @@ jobs:
           name: pocket-agent-debug
           path: app/build/outputs/apk/debug/*.apk
           if-no-files-found: error
+
+      # The app polls this rolling release; the asset name carries the versionCode
+      # so the phone can tell whether the build is newer than what it has.
+      - name: Publish rolling 'latest' release
+        if: github.ref == 'refs/heads/main' && github.event_name == 'push'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          ASSET="pocket-agent-${{ github.run_number }}.apk"
+          cp app/build/outputs/apk/debug/app-debug.apk "$ASSET"
+          gh release delete latest --yes --cleanup-tag 2>/dev/null || true
+          gh release create latest "$ASSET" \
+            --title "Latest build" \
+            --notes "Automated build ${{ github.run_number }} from ${GITHUB_SHA:0:7}." \
+            --prerelease
