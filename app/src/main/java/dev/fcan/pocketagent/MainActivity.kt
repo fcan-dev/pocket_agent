@@ -136,10 +136,13 @@ fun PocketAgentApp() {
 						messages = messages + Msg("you", text)
 						busy = true
 						scope.launch {
-							val reply = try {
-								Brain.chat(settings, text)
-							} catch (e: Exception) {
-								"Could not reach the brain. ${e.message}"
+							val reply = when {
+								settings.apiKey.isBlank() -> "Add your API key in Settings first."
+								else -> try {
+									Brain.chat(settings, text)
+								} catch (e: Exception) {
+									e.message ?: e.toString()
+								}
 							}
 							messages = messages + Msg("agent", reply)
 							busy = false
@@ -168,7 +171,11 @@ fun PocketAgentApp() {
 @Composable
 fun BrainStatus(health: Health?, startNote: String, logTail: String, onRestart: () -> Unit) {
 	val ok = health != null
-	val label = if (ok) "Brain running · ${health.node} · pid ${health.pid}" else "Brain not responding"
+	val label = when {
+		!ok -> "Brain not responding"
+		!health.keySet -> "Brain running · ${health.node} · no API key"
+		else -> "Brain running · ${health.node} · ${health.provider}/${health.model}"
+	}
 	val tone = if (ok) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.errorContainer
 
 	Column(

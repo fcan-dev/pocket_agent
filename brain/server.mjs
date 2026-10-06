@@ -28,6 +28,7 @@ const CONFIG_PATH = new URL("./config.json", import.meta.url).pathname;
 const DB_PATH = new URL("./session.sqlite", import.meta.url).pathname;
 const PID_PATH = new URL("./brain.pid", import.meta.url).pathname;
 const PORT = Number(process.env.PORT ?? 8787);
+const STARTED_AT = Date.now();
 
 /** provider id -> env var the built-in provider factory reads. */
 const ENV_BY_PROVIDER = {
@@ -132,7 +133,16 @@ function send(res, code, body) {
 const server = createServer(async (req, res) => {
 	try {
 		if (req.method === "GET" && req.url === "/health") {
-			return send(res, 200, { ok: true, provider: config.provider, model: config.model });
+			return send(res, 200, {
+				ok: true,
+				bundled: true,
+				node: process.version,
+				pid: process.pid,
+				uptimeMs: Date.now() - STARTED_AT,
+				provider: config.provider,
+				model: config.model,
+				keySet: Boolean(config.apiKey),
+			});
 		}
 
 		if (req.method === "POST" && req.url === "/config") {

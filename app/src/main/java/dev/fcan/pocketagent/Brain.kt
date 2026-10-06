@@ -7,7 +7,15 @@ import java.io.BufferedReader
 import java.net.HttpURLConnection
 import java.net.URL
 
-data class Health(val node: String, val pid: Int, val bundled: Boolean, val uptimeMs: Long)
+data class Health(
+	val node: String,
+	val pid: Int,
+	val bundled: Boolean,
+	val uptimeMs: Long,
+	val provider: String,
+	val model: String,
+	val keySet: Boolean,
+)
 
 /** Talks to the brain running on the phone at [Settings.brainUrl]. */
 object Brain {
@@ -37,6 +45,9 @@ object Brain {
 				pid = json.optInt("pid", -1),
 				bundled = json.optBoolean("bundled", false),
 				uptimeMs = json.optLong("uptimeMs", 0),
+				provider = json.optString("provider", "?"),
+				model = json.optString("model", "?"),
+				keySet = json.optBoolean("keySet", false),
 			)
 		} catch (t: Throwable) {
 			null
