@@ -1,21 +1,33 @@
-// Pocket Agent brain — a pi-durable harness behind a tiny local HTTP server.
+// Pocket Agent brain: a pi-durable harness behind a small local HTTP server.
 // Runs on the phone inside the APK's bundled Node runtime.
 //
-// Endpoints:
-//   GET  /health          -> brain + model + repo status
-//   POST /config          -> { provider, model, apiKey }
-//   POST /chat            -> { message, provider?, model?, apiKey? } -> { reply }
-//   POST /repo/clone      -> { url, token }
-//   GET  /repo/status     -> changed files
-//   GET  /repo/diff       -> unified diff of the working tree
-//   POST /repo/commit     -> { message }
-//   POST /repo/push       -> { token }
+// Canvas (the hot layer, served to a WebView):
+//   GET    /canvas/*              static files, no dotfiles, traversal guarded
+//   GET    /canvas/apps.json      widget manifests for the board
+//   GET    /canvas/events         SSE reload stream
+//   GET    /canvas/kv/{slug}      a widget's own key-value store
+//   PUT    /canvas/kv/{slug}/{k}  set one key
+//   DELETE /canvas/kv/{slug}/{k}  remove one key
+//
+// Repositories (the permanent layer), target is `shell` or `canvas`:
+//   POST   /repo/{target}/clone   -> { url, token }
+//   GET    /repo/{target}/status  -> branch, remote, changed files
+//   GET    /repo/{target}/diff    -> unified diff of the working tree
+//   POST   /repo/{target}/commit  -> { message }
+//   POST   /repo/{target}/push    -> { token }, returns the pushed ref
+//
+// Everything else:
+//   GET    /health                brain, model and shell repo status
+//   GET    /selftest              shell and file IO check
+//   POST   /config                { provider, model, apiKey, repoUrl, ... }
+//   POST   /chat                  { message, provider?, model?, apiKey? } -> { reply }
 import { createServer } from "node:http";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { ensureCanvasSeeded, listCanvasApps, serveCanvasRequest } from "./canvas.mjs";
 import { createWidgetStore } from "./kv.mjs";
+import { ensureCanvasRepo, resolveTarget } from "./repos.mjs";
 import { createSseHub, createWatcher } from "./reload.mjs";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { createModels } from "@earendil-works/pi-ai/models";
@@ -87,7 +99,15 @@ const FACTORIES = [
 	cerebrasProvider,
 ];
 
-const DEFAULT_CONFIG = { provider: "openai", model: "gpt-4o-mini", apiKey: "", repoUrl: "", repoToken: "" };
+const DEFAULT_CONFIG = {
+	provider: "openai",
+	model: "gpt-4o-mini",
+	apiKey: "",
+	repoUrl: "",
+	repoToken: "",
+	canvasUrl: "",
+	canvasToken: "",
+};
 
 function loadConfig() {
 	try {
@@ -194,14 +214,25 @@ function text(res, code, body) {
 	res.end(body);
 }
 
-async function repoSummary() {
-	const cloned = repo.isRepo(WORKSPACE);
-	const files = cloned ? await repo.status({ dir: WORKSPACE }) : [];
-	return { cloned, branch: cloned ? await repo.branch({ dir: WORKSPACE }) : undefined, files };
+async function repoSummary(target) {
+	const cloned = repo.isRepo(target.dir);
+	const files = cloned ? await repo.status({ dir: target.dir }) : [];
+	return {
+		target: target.name,
+		cloned,
+		branch: cloned ? await repo.branchName({ dir: target.dir }) : undefined,
+		configuredBranch: target.branch,
+		hasRemote: cloned ? await repo.hasRemote({ dir: target.dir }) : false,
+		triggersBuild: target.triggersBuild,
+		files,
+	};
 }
 
 const sse = createSseHub();
 const widgetStore = createWidgetStore({ file: join(DATA_DIR, "widgets.json"), appsDir: join(CANVAS_DIR, "apps") });
+// A canvas with no remote is still a repository: local commits and history work
+// with zero setup, and the first push creates the branch on the remote.
+await ensureCanvasRepo(CANVAS_DIR, "canvas");
 const watcher = createWatcher({
 	root: CANVAS_DIR,
 	onChange: (path) => sse.broadcast("reload", { path }),
@@ -247,7 +278,8 @@ const server = createServer(async (req, res) => {
 		if (serveCanvasRequest(CANVAS_DIR, req.url ?? "/", res)) return;
 
 		if (req.method === "GET" && req.url === "/health") {
-			const summary = await repoSummary();
+			const shell = resolveTarget("shell", { workspace: WORKSPACE, canvas: CANVAS_DIR });
+			const summary = await repoSummary(shell);
 			return json(res, 200, {
 				ok: true,
 				bundled: true,
@@ -316,36 +348,54 @@ const server = createServer(async (req, res) => {
 			return json(res, result.error ? 500 : 200, result);
 		}
 
-		if (req.method === "POST" && req.url === "/repo/clone") {
-			const body = JSON.parse((await readBody(req)) || "{}");
-			const url = String(body.url ?? config.repoUrl ?? "");
-			const token = String(body.token ?? config.repoToken ?? "");
-			if (!url) return json(res, 400, { error: "repo url required" });
-			config = { ...config, repoUrl: url, repoToken: token };
-			saveConfig(config);
-			await repo.clone({ dir: WORKSPACE, url, token });
-			return json(res, 200, { ok: true, ...(await repoSummary()) });
-		}
+		// Repository operations, generalised over the two permanent lanes:
+		//   shell  -> main, a push builds an APK
+		//   canvas -> a canvas branch, a push builds nothing
+		const repoMatch = /^\/repo\/(shell|canvas)\/(clone|status|diff|commit|push)$/.exec((req.url ?? "").split("?")[0]);
+		if (repoMatch) {
+			const target = resolveTarget(repoMatch[1], { workspace: WORKSPACE, canvas: CANVAS_DIR });
+			const action = repoMatch[2];
+			const body = req.method === "POST" ? JSON.parse((await readBody(req)) || "{}") : {};
+			const token = String(body.token ?? (target.name === "canvas" ? config.canvasToken : config.repoToken) ?? "");
 
-		if (req.method === "GET" && req.url === "/repo/status") {
-			return json(res, 200, { ok: true, ...(await repoSummary()) });
-		}
+			if (action === "clone") {
+				const stored = target.name === "canvas" ? config.canvasUrl : config.repoUrl;
+				const url = String(body.url ?? stored ?? "");
+				if (!url) return json(res, 400, { error: "repo url required" });
+				config = target.name === "canvas"
+					? { ...config, canvasUrl: url, canvasToken: token }
+					: { ...config, repoUrl: url, repoToken: token };
+				saveConfig(config);
+				await repo.clone({ dir: target.dir, url, token, branch: target.branch });
+				return json(res, 200, { ok: true, ...(await repoSummary(target)) });
+			}
 
-		if (req.method === "GET" && req.url === "/repo/diff") {
-			return text(res, 200, await repo.diff({ dir: WORKSPACE }));
-		}
+			if (action === "status") {
+				return json(res, 200, { ok: true, ...(await repoSummary(target)) });
+			}
 
-		if (req.method === "POST" && req.url === "/repo/commit") {
-			const body = JSON.parse((await readBody(req)) || "{}");
-			const result = await repo.commit({ dir: WORKSPACE, message: String(body.message ?? "") });
-			return json(res, 200, { ok: true, ...result });
-		}
+			if (action === "diff") {
+				return text(res, 200, await repo.diff({ dir: target.dir }));
+			}
 
-		if (req.method === "POST" && req.url === "/repo/push") {
-			const body = JSON.parse((await readBody(req)) || "{}");
-			const token = String(body.token ?? config.repoToken ?? "");
-			const result = await repo.push({ dir: WORKSPACE, token });
-			return json(res, 200, { ok: true, ...result });
+			if (action === "commit") {
+				const result = await repo.commit({ dir: target.dir, message: String(body.message ?? "") });
+				return json(res, 200, { ok: true, ...result });
+			}
+
+			if (action === "push") {
+				const remoteUrl = target.name === "canvas" ? config.canvasUrl : config.repoUrl;
+				const hasOrigin = await repo.hasRemote({ dir: target.dir });
+				if (!hasOrigin && !remoteUrl) {
+					return json(res, 409, {
+						error: target.name === "canvas" ? "no canvas remote configured" : "no shell remote configured",
+					});
+				}
+				// A branch absent on the remote is created by the push itself, so a fresh
+				// canvas needs no manual setup on GitHub.
+				const result = await repo.push({ dir: target.dir, token, branch: target.branch, remoteUrl });
+				return json(res, 200, { ok: true, ...result });
+			}
 		}
 
 		json(res, 404, { error: "not found" });

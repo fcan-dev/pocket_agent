@@ -1,10 +1,14 @@
-// Repo operations for the on-device working copy, using isomorphic-git (pure JS,
+// Repo operations for the on-device working copies, using isomorphic-git (pure JS,
 // so no git binary is needed on Android).
+//
+// `push` and `clone` accept an optional `deps` bag so their routing can be tested
+// without a network: isomorphic-git requires an http(s) remote and cannot push to a
+// local path, so a local bare repository cannot stand in for GitHub in a test.
 import fs from "node:fs";
 import path from "node:path";
 import { createTwoFilesPatch } from "diff";
-import git from "isomorphic-git";
-import http from "isomorphic-git/http/node";
+import gitDefault from "isomorphic-git";
+import httpDefault from "isomorphic-git/http/node";
 
 const AUTHOR = { name: "Pocket Agent", email: "pocket-agent@localhost" };
 
@@ -14,42 +18,63 @@ export function isRepo(dir) {
 	return fs.existsSync(path.join(dir, ".git"));
 }
 
-export async function clone({ dir, url, token }) {
+export async function init({ dir, branch = "main" }) {
+	fs.mkdirSync(dir, { recursive: true });
+	await gitDefault.init({ fs, dir, defaultBranch: branch });
+	return { dir, branch };
+}
+
+export async function clone({ dir, url, token, branch }, deps = {}) {
+	const git = deps.git ?? gitDefault;
+	const http = deps.http ?? httpDefault;
 	fs.mkdirSync(dir, { recursive: true });
 	await git.clone({
 		fs,
 		http,
 		dir,
 		url,
+		ref: branch,
 		singleBranch: true,
 		onAuth: () => auth(token),
 	});
-	return { url, dir };
+	return { url, dir, branch };
 }
 
-export async function branch({ dir }) {
+export async function branchName({ dir }, deps = {}) {
+	const git = deps.git ?? gitDefault;
 	try {
 		return (await git.currentBranch({ fs, dir, fullname: false })) ?? undefined;
 	} catch {
 		return undefined;
 	}
 }
+export { branchName as branch };
 
 async function headOid(dir) {
 	try {
-		return await git.resolveRef({ fs, dir, ref: "HEAD" });
+		return await gitDefault.resolveRef({ fs, dir, ref: "HEAD" });
 	} catch {
 		return undefined;
+	}
+}
+
+export async function hasRemote({ dir, remote = "origin" }, deps = {}) {
+	const git = deps.git ?? gitDefault;
+	try {
+		const remotes = await git.listRemotes({ fs, dir });
+		return remotes.some((entry) => entry.remote === remote);
+	} catch {
+		return false;
 	}
 }
 
 /** Changed files between HEAD and the working tree. */
 export async function status({ dir }) {
 	if (!isRepo(dir)) return [];
-	const matrix = await git.statusMatrix({ fs, dir });
+	const matrix = await gitDefault.statusMatrix({ fs, dir });
 	const rows = [];
 	for (const [filepath, head, workdir, stage] of matrix) {
-		if (head === 1 && workdir === 1 && stage === 1) continue; // unchanged
+		if (head === 1 && workdir === 1 && stage === 1) continue;
 		const state = head === 0 ? "added" : workdir === 0 ? "deleted" : "modified";
 		rows.push({ path: filepath, state });
 	}
@@ -67,7 +92,7 @@ function readWorkdir(dir, filepath) {
 async function readHead(dir, oid, filepath) {
 	if (!oid) return "";
 	try {
-		const { blob } = await git.readBlob({ fs, dir, oid, filepath });
+		const { blob } = await gitDefault.readBlob({ fs, dir, oid, filepath });
 		return Buffer.from(blob).toString("utf8");
 	} catch {
 		return "";
@@ -101,10 +126,10 @@ export async function diff({ dir }) {
 /** Stage everything and commit. Returns the new commit oid. */
 export async function commit({ dir, message }) {
 	for (const row of await status({ dir })) {
-		if (row.state === "deleted") await git.remove({ fs, dir, filepath: row.path });
-		else await git.add({ fs, dir, filepath: row.path });
+		if (row.state === "deleted") await gitDefault.remove({ fs, dir, filepath: row.path });
+		else await gitDefault.add({ fs, dir, filepath: row.path });
 	}
-	const oid = await git.commit({
+	const oid = await gitDefault.commit({
 		fs,
 		dir,
 		message: message?.trim() || "Update from Pocket Agent",
@@ -113,9 +138,20 @@ export async function commit({ dir, message }) {
 	return { oid };
 }
 
-/** Push the current branch to origin. */
-export async function push({ dir, token }) {
-	const ref = (await branch({ dir })) ?? "main";
+/**
+ * Push the target's branch to origin, creating the branch on the remote when it
+ * does not exist yet. The user should never have to create it on GitHub first.
+ */
+export async function push({ dir, token, branch, remoteUrl }, deps = {}) {
+	const git = deps.git ?? gitDefault;
+	const http = deps.http ?? httpDefault;
+
+	const ref = branch ?? (await branchName({ dir }, deps)) ?? "main";
+
+	if (remoteUrl && !(await hasRemote({ dir }, deps))) {
+		await git.addRemote({ fs, dir, remote: "origin", url: remoteUrl });
+	}
+
 	const result = await git.push({
 		fs,
 		http,
@@ -124,5 +160,6 @@ export async function push({ dir, token }) {
 		ref,
 		onAuth: () => auth(token),
 	});
+
 	return { ref, ...result };
 }
