@@ -134,6 +134,19 @@ export function listCanvasApps(root) {
 	return apps;
 }
 
+const RELOAD_SCRIPT = '<script src="/canvas/reload.js"></script>';
+
+/**
+ * Add the hot reload client to a page. Injecting server-side means hot reload works
+ * no matter what markup the agent writes, instead of relying on it to opt in.
+ */
+export function injectReloadClient(html) {
+	if (html.includes(RELOAD_SCRIPT)) return html;
+	const closing = /<\/body\s*>/i.exec(html);
+	if (!closing) return html.trimEnd() + RELOAD_SCRIPT;
+	return html.slice(0, closing.index) + RELOAD_SCRIPT + html.slice(closing.index);
+}
+
 function sendNotFound(res) {
 	const body = '{"error":"not found"}';
 	res.writeHead(404, {
@@ -173,8 +186,20 @@ export function serveCanvasRequest(root, urlPath, res) {
 		return true;
 	}
 
+	const type = contentTypeFor(target);
+	if (type.startsWith("text/html")) {
+		const injected = Buffer.from(injectReloadClient(body.toString("utf8")), "utf8");
+		res.writeHead(200, {
+			"Content-Type": type,
+			"Cache-Control": "no-store",
+			"Content-Length": injected.length,
+		});
+		res.end(injected);
+		return true;
+	}
+
 	res.writeHead(200, {
-		"Content-Type": contentTypeFor(target),
+		"Content-Type": type,
 		"Cache-Control": "no-store",
 		"Content-Length": body.length,
 	});
