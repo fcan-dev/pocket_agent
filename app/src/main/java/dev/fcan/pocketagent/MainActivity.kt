@@ -216,6 +216,11 @@ fun PocketAgentApp() {
 			token = settings.repoToken,
 			onDismiss = { showChanges = false },
 			onChanged = { restartKey += 1 },
+			onTokenSaved = { saved ->
+				val next = settings.copy(repoToken = saved)
+				store.save(next)
+				settings = next
+			},
 		)
 	}
 }

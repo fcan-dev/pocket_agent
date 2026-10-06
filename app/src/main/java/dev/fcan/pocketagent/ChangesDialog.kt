@@ -36,6 +36,7 @@ fun ChangesDialog(
 	token: String,
 	onDismiss: () -> Unit,
 	onChanged: () -> Unit,
+	onTokenSaved: (String) -> Unit,
 ) {
 	var status by remember { mutableStateOf<RepoStatus?>(null) }
 	var diff by remember { mutableStateOf("") }
@@ -82,6 +83,9 @@ fun ChangesDialog(
 								scope.launch {
 									note = runCatching {
 										Brain.repoClone(baseUrl, url.trim(), tokenField.trim())
+										// Also keep it in app settings: the in-app updater needs it to
+										// read the private repo's releases.
+										onTokenSaved(tokenField.trim())
 										refresh()
 										onChanged()
 										"Cloned."
