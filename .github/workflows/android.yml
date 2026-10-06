@@ -43,10 +43,29 @@ jobs:
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
 
+      # brain/node_modules is ~115 MB of packages that never change between builds
+      # unless the lockfile does. Caching the directory skips the install outright,
+      # which the npm download cache alone does not do.
+      - name: Cache brain dependencies
+        uses: actions/cache@v4
+        with:
+          path: brain/node_modules
+          key: brain-modules-${{ hashFiles('brain/package-lock.json') }}
+
+      # The vendored Node runtime downloads ~25 MB of Termux packages. Cached on the
+      # script's own hash, so changing the script correctly invalidates it.
+      - name: Cache the vendored Node runtime
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/node-android
+          key: node-android-${{ hashFiles('tools/prepare-node.sh', 'tools/sofix.py', 'tools/extract-deb.py') }}
+
       - name: Bundle the brain into the APK assets
         run: bash tools/bundle-brain.sh
 
       - name: Vendor the Node runtime into the APK
+        env:
+          NODE_ANDROID_CACHE: ~/.cache/node-android
         run: bash tools/prepare-node.sh
 
       # The same key on every build, so installing a new APK updates the app
