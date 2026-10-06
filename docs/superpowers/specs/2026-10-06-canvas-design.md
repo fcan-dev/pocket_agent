@@ -241,6 +241,9 @@ Path traversal is rejected everywhere: the resolved path must stay inside the re
 A canvas with no remote is still a working repository: initialised locally on first use, so commits
 and history work. Push returns a clear error until a remote is configured.
 
+The canvas repository is initialised on branch `canvas`. **The first push creates that branch on the
+remote**, so a brand new canvas needs no manual setup on GitHub.
+
 ### 4.3 `app.json`
 
 ```json
@@ -276,6 +279,27 @@ Print needs to know whether a pushed shell commit built.
   "Update available" path.
 
 This is app-side, using the token already held for releases and clones. The brain is not involved.
+
+### 4.7 Canvas widget storage
+
+Each widget gets its own namespaced key-value store, scoped by its directory slug.
+
+`localStorage` alone is not enough: all widgets share one origin, so they would share one store.
+Instead the brain exposes a small HTTP store and injects a thin helper alongside the reload client:
+
+| Method | Path | Behaviour |
+|---|---|---|
+| GET | `/canvas/kv/{slug}` | returns the widget's store as a JSON object |
+| PUT | `/canvas/kv/{slug}/{key}` | sets one key |
+| DELETE | `/canvas/kv/{slug}/{key}` | removes one key |
+
+- `{slug}` is validated against the set of existing app directories, so a widget cannot read another
+  widget's store by guessing a name.
+- Backed by a single JSON file under `filesDir/brain/`, written atomically.
+- The injected helper exposes `canvas.kv.get()`, `canvas.kv.set(k, v)` and `canvas.kv.delete(k)`,
+  which proxy to those routes.
+- This stays inside the no-native-bridge rule from 3.7: it is ordinary HTTP to localhost, not a
+  JavaScript interface onto native code.
 
 ### 4.6 Build speed
 
@@ -324,16 +348,23 @@ Target: roughly 1.5 minutes rather than 2.5.
 ## 7. Rollout
 
 1. **Brain:** canvas serving with traversal and `.git` guards, HTML injection, SSE, filtered watcher,
-   seeded board, generalised repo targets, canvas remote settings.
+   seeded board, namespaced widget store, generalised repo targets, canvas remote settings.
 2. **Shell:** WebView Canvas, chat drawer, native Print with two plates, build status polling.
 3. **Design pass:** theme, type scale, shape lock, empty state, empty and error states, app icon.
 4. **CI:** caches for the vendor step and `node_modules`.
 5. Ship as one release. This is the last shell change that should be big.
 
-## 8. Open questions
+## 8. Resolved and open questions
 
-- Should widgets get a scoped key-value store? `localStorage` works today, but all widgets share one
-  origin, so they would share it. A namespaced store may be wanted later.
-- Do we ever want a narrow native bridge, and if so which capabilities first?
-- Should a canvas with no remote default to creating the `canvas` branch on push, rather than
-  requiring the branch to exist first?
+**Resolved**
+
+- Widgets get a namespaced key-value store, scoped by slug (see 4.7). `localStorage` is insufficient
+  because all widgets share one origin.
+- A canvas with no remote creates its branch on first push, rather than requiring the branch to exist
+  on GitHub first (see 4.2).
+
+**Still open**
+
+- Do we ever want a narrow native bridge, and if so which capabilities first? Deliberately deferred:
+  nothing in v1 needs one, and adding one narrows the safety margin that the rest of this design
+  depends on.
