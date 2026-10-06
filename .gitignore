@@ -24,3 +24,4 @@ keys/
 
 # OS
 .DS_Store
+app/src/main/assets/brain/main.mjs

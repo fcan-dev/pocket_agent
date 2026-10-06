@@ -39,9 +39,10 @@ private GitHub repo (this repo)
 - [x] pi-durable brain with durable storage (SQLite) and crash resume
 - [x] **The APK carries its own Node 24 runtime — no Termux** (verified on an Android arm64 device: `/health` from the bundled Node)
 - [x] App launches and supervises the brain, with live status + a visible log
-- [ ] Replace the bundled spike brain with the real pi-durable brain
+- [x] **The real pi-durable brain runs inside the APK** (bundled to one 4.5 MB file; SQLite storage persists across app updates and restarts)
 - [ ] The agent editing its own source (coding tools pointed at this repo)
 - [ ] In-app "update available" from GitHub Releases
+- [ ] A model round-trip verified on-device (needs an API key entered in the app)
 
 ## How the bundled Node works
 
@@ -62,6 +63,17 @@ Android has no Node, and it will not execute or load libraries from app-writable
 
 The native libs are **not committed** (they are ~89 MB); CI or `tools/prepare-node.sh` regenerates
 them.
+
+The brain itself is bundled by `tools/bundle-brain.sh` with esbuild: `brain/server.mjs` plus its
+`node_modules` become one ~4.5 MB `main.mjs` (instead of ~115 MB of packages), so the app unpacks a
+single file and runs it.
+
+## Brain data
+
+The brain keeps its state in the app's private storage (`filesDir/brain/`): `session.sqlite` for
+conversations and `config.json` for the chosen endpoint. Android preserves that across app updates
+**only if the new APK is signed with the same key** — which is why every build shares one stable
+signing key (see `.github/workflows/android.yml`).
 
 ## Build
 

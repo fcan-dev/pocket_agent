@@ -76,10 +76,13 @@ fun PocketAgentApp() {
 	var restartKey by remember { mutableStateOf(0) }
 	val scope = rememberCoroutineScope()
 
-	// Start the bundled Node brain once, then keep checking whether it answers.
+	// Attach to a brain that is already running; otherwise start the bundled one.
 	LaunchedEffect(settings.brainUrl, restartKey) {
 		health = null
-		startNote = withContext(Dispatchers.IO) { BrainProcess.start(context) }
+		startNote = withContext(Dispatchers.IO) {
+			if (Brain.health(settings.brainUrl) != null) "attached to the running brain"
+			else BrainProcess.start(context)
+		}
 		while (true) {
 			health = Brain.health(settings.brainUrl)
 			logTail = withContext(Dispatchers.IO) { BrainProcess.tailLog(context) }

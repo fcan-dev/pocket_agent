@@ -57,7 +57,12 @@ object Brain {
 			conn.outputStream.use { it.write(body.toByteArray()) }
 
 			val (code, text) = read(conn)
-			if (code !in 200..299) error("brain returned HTTP $code: $text")
+			if (code !in 200..299) {
+				val json = runCatching { JSONObject(text) }.getOrNull()
+				val detail = json?.optString("detail").orEmpty()
+				val reason = json?.optString("reason").orEmpty()
+				error(detail.ifBlank { reason }.ifBlank { "brain returned HTTP $code: $text" })
+			}
 			JSONObject(text).optString("reply", text)
 		} finally {
 			conn.disconnect()

@@ -26,6 +26,7 @@ import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite
 const ctx = BACKGROUND_CONTEXT;
 const CONFIG_PATH = new URL("./config.json", import.meta.url).pathname;
 const DB_PATH = new URL("./session.sqlite", import.meta.url).pathname;
+const PID_PATH = new URL("./brain.pid", import.meta.url).pathname;
 const PORT = Number(process.env.PORT ?? 8787);
 
 /** provider id -> env var the built-in provider factory reads. */
@@ -101,7 +102,10 @@ function entryText(entry) {
 
 async function ask(message) {
 	const settled = await (await root.submit({ type: "input", content: message }, ctx)).wait(ctx);
-	if (settled.status !== "done") return { error: `run ${settled.status}` };
+	if (settled.status !== "done") {
+		// `detail` carries the provider's own error (e.g. "401: Missing Authentication header").
+		return { error: `run ${settled.status}`, reason: settled.reason ?? null, detail: settled.detail ?? null };
+	}
 	const page = await root.entries({}, 50, undefined, ctx);
 	const entry = page.items.find((e) => e.id === settled.answer) ?? page.items.find((e) => e.kind === "pi.assistant");
 	return { reply: entryText(entry) };
@@ -142,8 +146,13 @@ const server = createServer(async (req, res) => {
 
 		if (req.method === "POST" && req.url === "/chat") {
 			const body = JSON.parse((await readBody(req)) || "{}");
-			if (body.provider && body.model) {
-				config = { ...config, provider: body.provider, model: body.model, apiKey: body.apiKey ?? config.apiKey };
+			if (body.provider || body.model || body.apiKey) {
+				config = {
+					...config,
+					provider: body.provider ?? config.provider,
+					model: body.model ?? config.model,
+					apiKey: body.apiKey ?? config.apiKey,
+				};
 				saveConfig(config);
 				applyKey(config.provider, config.apiKey);
 				await root.configure({ model: { provider: config.provider, modelId: config.model } }, ctx);
@@ -159,6 +168,12 @@ const server = createServer(async (req, res) => {
 });
 
 server.listen(PORT, "127.0.0.1", () => {
+	// The app reads this to reap a brain left over from a previous launch.
+	try {
+		writeFileSync(PID_PATH, String(process.pid));
+	} catch {
+		// not fatal
+	}
 	console.log(`pocket-agent brain listening on http://127.0.0.1:${PORT}`);
 	console.log(`provider=${config.provider} model=${config.model} key=${config.apiKey ? "set" : "MISSING"}`);
 });

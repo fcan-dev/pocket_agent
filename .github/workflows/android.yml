@@ -33,8 +33,18 @@ jobs:
           yes | "$SM" --licenses > /dev/null 2>&1 || true
           "$SM" "platform-tools" "platforms;android-36" "build-tools;36.0.0"
 
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: brain/package-lock.json
+
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
+
+      - name: Bundle the brain into the APK assets
+        run: bash tools/bundle-brain.sh
 
       - name: Vendor the Node runtime into the APK
         run: bash tools/prepare-node.sh
