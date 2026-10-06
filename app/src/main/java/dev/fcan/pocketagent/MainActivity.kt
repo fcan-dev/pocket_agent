@@ -1,0 +1,172 @@
+package dev.fcan.pocketagent
+
+import android.os.Bundle
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.compose.foundation.background
+import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Button
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.darkColorScheme
+import androidx.compose.material3.lightColorScheme
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.launch
+
+class MainActivity : ComponentActivity() {
+	override fun onCreate(savedInstanceState: Bundle?) {
+		super.onCreate(savedInstanceState)
+		setContent {
+			MaterialTheme(
+				colorScheme = if (isSystemInDarkTheme()) darkColorScheme() else lightColorScheme(),
+			) {
+				PocketAgentApp()
+			}
+		}
+	}
+}
+
+data class Msg(val from: String, val text: String)
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun PocketAgentApp() {
+	val context = LocalContext.current
+	val store = remember { SettingsStore(context) }
+	val initial = remember { store.load() }
+
+	var settings by remember { mutableStateOf(initial) }
+	var showSettings by remember { mutableStateOf(!initial.isConfigured) }
+	var messages by remember {
+		mutableStateOf(
+			listOf(
+				Msg(
+					"agent",
+					if (initial.isConfigured) "Ready. Talk to me."
+					else "Hi. Open Settings and connect a model endpoint to start.",
+				),
+			),
+		)
+	}
+	var input by remember { mutableStateOf("") }
+	var busy by remember { mutableStateOf(false) }
+	val scope = rememberCoroutineScope()
+
+	Scaffold(
+		topBar = {
+			TopAppBar(
+				title = { Text("Pocket Agent") },
+				actions = {
+					TextButton(onClick = { showSettings = true }) { Text("Settings") }
+				},
+			)
+		},
+	) { padding ->
+		Column(modifier = Modifier.padding(padding).fillMaxSize()) {
+			LazyColumn(
+				modifier = Modifier.weight(1f).fillMaxWidth().padding(horizontal = 12.dp),
+				verticalArrangement = Arrangement.spacedBy(8.dp),
+			) {
+				items(messages) { m -> MessageBubble(m) }
+			}
+
+			Row(
+				modifier = Modifier.fillMaxWidth().padding(12.dp),
+				verticalAlignment = Alignment.CenterVertically,
+			) {
+				OutlinedTextField(
+					value = input,
+					onValueChange = { input = it },
+					modifier = Modifier.weight(1f),
+					placeholder = { Text("Message") },
+					enabled = !busy,
+				)
+				Spacer(Modifier.width(8.dp))
+				Button(
+					enabled = !busy && input.isNotBlank(),
+					onClick = {
+						val text = input.trim()
+						input = ""
+						messages = messages + Msg("you", text)
+						busy = true
+						scope.launch {
+							val reply = try {
+								Brain.chat(settings, text)
+							} catch (e: Exception) {
+								"Could not reach the brain (${settings.brainUrl}). ${e.message}"
+							}
+							messages = messages + Msg("agent", reply)
+							busy = false
+						}
+					},
+				) {
+					Text(if (busy) "..." else "Send")
+				}
+			}
+		}
+	}
+
+	if (showSettings) {
+		SettingsDialog(
+			initial = settings,
+			onDismiss = { showSettings = false },
+			onSave = { s ->
+				store.save(s)
+				settings = s
+				showSettings = false
+			},
+		)
+	}
+}
+
+@Composable
+fun MessageBubble(m: Msg) {
+	val isUser = m.from == "you"
+	Row(
+		modifier = Modifier.fillMaxWidth(),
+		horizontalArrangement = if (isUser) Arrangement.End else Arrangement.Start,
+	) {
+		Column(
+			modifier = Modifier
+				.background(
+					color = if (isUser) MaterialTheme.colorScheme.primaryContainer
+					else MaterialTheme.colorScheme.surfaceVariant,
+					shape = RoundedCornerShape(12.dp),
+				)
+				.padding(horizontal = 12.dp, vertical = 8.dp),
+		) {
+			Text(
+				text = if (isUser) "you" else "agent",
+				style = MaterialTheme.typography.labelSmall,
+				fontWeight = FontWeight.Bold,
+			)
+			Text(text = m.text, style = MaterialTheme.typography.bodyMedium)
+		}
+	}
+}

@@ -1,0 +1,19 @@
+# Gradle / Android
+.gradle/
+build/
+local.properties
+*.iml
+.idea/
+captures/
+.externalNativeBuild/
+.cxx/
+
+# Node (brain)
+brain/node_modules/
+brain/*.sqlite
+brain/*.sqlite-*
+brain/config.json
+brain/ran.marker
+
+# OS
+.DS_Store

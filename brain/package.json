@@ -1,0 +1,15 @@
+{
+	"name": "pocket-agent-brain",
+	"private": true,
+	"type": "module",
+	"version": "0.1.0",
+	"description": "The pi-durable brain for Pocket Agent. Runs on the phone inside Termux.",
+	"scripts": {
+		"start": "node server.mjs"
+	},
+	"dependencies": {
+		"@earendil-works/chord": "1.0.4",
+		"@earendil-works/pi-ai": "1.0.4",
+		"@earendil-works/pi-durable": "1.0.4"
+	}
+}
