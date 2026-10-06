@@ -70,6 +70,10 @@ kotlin {
 }
 
 dependencies {
+	testImplementation("junit:junit:4.13.2")
+	// The Android org.json is a stub under plain JVM tests: JSONObject would return
+	// nulls and every parsing test would pass while proving nothing.
+	testImplementation("org.json:json:20240303")
 	val composeBom = platform("androidx.compose:compose-bom:2025.12.01")
 	implementation(composeBom)
 

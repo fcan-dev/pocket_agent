@@ -1,4 +1,11 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-	<style name="Theme.PocketAgent" parent="android:Theme.Material.Light.NoActionBar" />
+	<!-- Dark-locked on purpose: the whole app is a working surface, and a light
+	     variant would be a second design to maintain. Compose owns the real theme;
+	     this only prevents a light flash before the first frame. -->
+	<style name="Theme.PocketAgent" parent="android:Theme.Material.NoActionBar">
+		<item name="android:windowBackground">#0E0F11</item>
+		<item name="android:statusBarColor">#0E0F11</item>
+		<item name="android:navigationBarColor">#0E0F11</item>
+	</style>
 </resources>
