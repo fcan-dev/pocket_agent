@@ -39,10 +39,12 @@ private GitHub repo (this repo)
 - [x] pi-durable brain with durable storage (SQLite) and crash resume
 - [x] **The APK carries its own Node 24 runtime — no Termux** (verified on an Android arm64 device: `/health` from the bundled Node)
 - [x] App launches and supervises the brain, with live status + a visible log
-- [x] **The real pi-durable brain runs inside the APK** (bundled to one 4.5 MB file; SQLite storage persists across app updates and restarts)
-- [ ] The agent editing its own source (coding tools pointed at this repo)
+- [x] **The real pi-durable brain runs inside the APK** (bundled to one 5.5 MB file; SQLite storage persists across app updates and restarts)
+- [x] **A real model round-trip on-device** (verified with the user's API key)
+- [x] **The agent has coding tools** (`read`/`write`/`edit`/`bash`) working against a git clone of this repo, on the phone
+- [x] **Review → commit → push from the app** (isomorphic-git, so no git binary is needed on Android)
 - [ ] In-app "update available" from GitHub Releases
-- [ ] A model round-trip verified on-device (needs an API key entered in the app)
+- [ ] Provider dropdown instead of a free-text field
 
 ## How the bundled Node works
 
@@ -74,6 +76,19 @@ The brain keeps its state in the app's private storage (`filesDir/brain/`): `ses
 conversations and `config.json` for the chosen endpoint. Android preserves that across app updates
 **only if the new APK is signed with the same key** — which is why every build shares one stable
 signing key (see `.github/workflows/android.yml`).
+
+## Editing its own source
+
+The agent's working directory (`filesDir/workspace`) is a git clone of this repo, so "change yourself"
+is just editing files there. The loop:
+
+1. Chat with the agent; it uses `read`/`write`/`edit`/`bash` to change the working copy.
+2. Tap **Changes** to see the diff. Nothing is committed without you.
+3. **Commit**, then **Push**. GitHub Actions builds a new APK; install it as an update.
+
+Git runs in-process via isomorphic-git (`brain/git.mjs`), so Android needs no git binary. The
+`bash` tool uses `/system/bin/sh`, since Android ships no bash. `GET /selftest` verifies the
+execution environment (shell + file I/O) on any device.
 
 ## Build
 

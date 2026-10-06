@@ -18,6 +18,8 @@ object BrainProcess {
 	private fun nativeDir(context: Context) = File(context.applicationInfo.nativeLibraryDir)
 	private fun nodeBinary(context: Context) = File(nativeDir(context), "libnode.so")
 	private fun dataDir(context: Context) = File(context.filesDir, "brain").apply { mkdirs() }
+	/** The agent's working directory. Once a repo is cloned, this is the repo root. */
+	fun workspaceDir(context: Context) = File(context.filesDir, "workspace").apply { mkdirs() }
 	private fun logFile(context: Context) = File(dataDir(context), "brain.log")
 	private fun pidFile(context: Context) = File(dataDir(context), "brain.pid")
 
@@ -68,9 +70,12 @@ object BrainProcess {
 			val pb = ProcessBuilder(binary.absolutePath, script.absolutePath)
 			pb.directory(dataDir(context))
 			pb.redirectErrorStream(true)
-			pb.redirectOutput(ProcessBuilder.Redirect.appendTo(logFile(context)))
+			pb.redirectOutput(ProcessBuilder.Redirect.to(logFile(context)))
 			pb.environment()["LD_LIBRARY_PATH"] = nativeDir(context).absolutePath
 			pb.environment()["PORT"] = PORT.toString()
+			pb.environment()["WORKSPACE"] = workspaceDir(context).absolutePath
+			// Android has no bash; use the system shell for the agent's bash tool.
+			pb.environment()["SHELL_PATH"] = "/system/bin/sh"
 			val started = pb.start()
 			process = started
 			"started"

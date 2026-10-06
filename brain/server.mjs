@@ -1,12 +1,17 @@
 // Pocket Agent brain — a pi-durable harness behind a tiny local HTTP server.
-// Runs on the phone inside Termux:  node server.mjs
+// Runs on the phone inside the APK's bundled Node runtime.
 //
 // Endpoints:
-//   GET  /health          -> { ok, provider, model }
-//   POST /config          -> { provider, model, apiKey }  (persisted to config.json)
+//   GET  /health          -> brain + model + repo status
+//   POST /config          -> { provider, model, apiKey }
 //   POST /chat            -> { message, provider?, model?, apiKey? } -> { reply }
+//   POST /repo/clone      -> { url, token }
+//   GET  /repo/status     -> changed files
+//   GET  /repo/diff       -> unified diff of the working tree
+//   POST /repo/commit     -> { message }
+//   POST /repo/push       -> { token }
 import { createServer } from "node:http";
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { createModels } from "@earendil-works/pi-ai/models";
 import { anthropicProvider } from "@earendil-works/pi-ai/providers/anthropic";
@@ -20,8 +25,11 @@ import { openaiProvider } from "@earendil-works/pi-ai/providers/openai";
 import { openrouterProvider } from "@earendil-works/pi-ai/providers/openrouter";
 import { togetherProvider } from "@earendil-works/pi-ai/providers/together";
 import { xaiProvider } from "@earendil-works/pi-ai/providers/xai";
-import { createRegistry, Harness } from "@earendil-works/pi-durable";
+import { createRegistry, defineExtension, Harness, section } from "@earendil-works/pi-durable";
+import { NodeExecutionEnv } from "@earendil-works/pi-durable/env/node";
 import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node";
+import { CodingTools } from "@earendil-works/pi-durable/tools";
+import * as repo from "./git.mjs";
 
 const ctx = BACKGROUND_CONTEXT;
 const CONFIG_PATH = new URL("./config.json", import.meta.url).pathname;
@@ -29,6 +37,12 @@ const DB_PATH = new URL("./session.sqlite", import.meta.url).pathname;
 const PID_PATH = new URL("./brain.pid", import.meta.url).pathname;
 const PORT = Number(process.env.PORT ?? 8787);
 const STARTED_AT = Date.now();
+
+// The agent's working directory. Once a repo is cloned it is the repo root, so
+// "edit your own source" is just editing files here.
+const WORKSPACE = process.env.WORKSPACE ?? new URL("./workspace", import.meta.url).pathname;
+const SHELL = process.env.SHELL_PATH ?? "/system/bin/sh";
+mkdirSync(WORKSPACE, { recursive: true });
 
 /** provider id -> env var the built-in provider factory reads. */
 const ENV_BY_PROVIDER = {
@@ -59,7 +73,7 @@ const FACTORIES = [
 	cerebrasProvider,
 ];
 
-const DEFAULT_CONFIG = { provider: "openai", model: "gpt-4o-mini", apiKey: "" };
+const DEFAULT_CONFIG = { provider: "openai", model: "gpt-4o-mini", apiKey: "", repoUrl: "", repoToken: "" };
 
 function loadConfig() {
 	try {
@@ -69,8 +83,8 @@ function loadConfig() {
 	}
 }
 
-function saveConfig(config) {
-	writeFileSync(CONFIG_PATH, JSON.stringify(config, null, 2));
+function saveConfig(next) {
+	writeFileSync(CONFIG_PATH, JSON.stringify(next, null, 2));
 }
 
 /** Point the provider's env var at the key we were given, so auth resolves. */
@@ -85,9 +99,40 @@ applyKey(config.provider, config.apiKey);
 const models = createModels();
 for (const factory of FACTORIES) models.setProvider(factory());
 
-const harness = await Harness.open(await openNodeSqliteStorage(DB_PATH), { models, registry: createRegistry() }, ctx);
+// What the agent is, and where it works.
+const PocketAgent = defineExtension({
+	name: "pocket-agent",
+	sections: [
+		section(
+			"preamble",
+			() =>
+				"You are Pocket Agent, a coding agent running on the user's phone. " +
+				"Your working directory is a git clone of your own source repository, so the files you " +
+				"edit are your own implementation. Inspect files before changing them, keep changes small " +
+				"and focused, and say plainly what you changed and why. The user reviews your changes and " +
+				"decides whether to commit and push them.",
+			{ tag: false },
+		),
+		section("cwd", (input) => input.env?.cwd),
+	],
+});
+
+const registry = createRegistry();
+registry.install(CodingTools);
+registry.install(PocketAgent);
+
+const harness = await Harness.open(
+	await openNodeSqliteStorage(DB_PATH),
+	{
+		models,
+		registry,
+		env: (target) =>
+			new NodeExecutionEnv({ cwd: target.cwd ?? WORKSPACE, shellPath: SHELL }),
+	},
+	ctx,
+);
 const root = await harness.root(ctx, {
-	agent: { model: { provider: config.provider, modelId: config.model } },
+	agent: { model: { provider: config.provider, modelId: config.model }, cwd: WORKSPACE },
 });
 harness.resume();
 
@@ -117,23 +162,35 @@ function readBody(req) {
 		let raw = "";
 		req.on("data", (chunk) => {
 			raw += chunk;
-			if (raw.length > 1_000_000) reject(new Error("body too large"));
+			if (raw.length > 2_000_000) reject(new Error("body too large"));
 		});
 		req.on("end", () => resolve(raw));
 		req.on("error", reject);
 	});
 }
 
-function send(res, code, body) {
-	const json = JSON.stringify(body);
-	res.writeHead(code, { "Content-Type": "application/json", "Content-Length": Buffer.byteLength(json) });
-	res.end(json);
+function json(res, code, body) {
+	const text = JSON.stringify(body);
+	res.writeHead(code, { "Content-Type": "application/json", "Content-Length": Buffer.byteLength(text) });
+	res.end(text);
+}
+
+function text(res, code, body) {
+	res.writeHead(code, { "Content-Type": "text/plain; charset=utf-8" });
+	res.end(body);
+}
+
+async function repoSummary() {
+	const cloned = repo.isRepo(WORKSPACE);
+	const files = cloned ? await repo.status({ dir: WORKSPACE }) : [];
+	return { cloned, branch: cloned ? await repo.branch({ dir: WORKSPACE }) : undefined, files };
 }
 
 const server = createServer(async (req, res) => {
 	try {
 		if (req.method === "GET" && req.url === "/health") {
-			return send(res, 200, {
+			const summary = await repoSummary();
+			return json(res, 200, {
 				ok: true,
 				bundled: true,
 				node: process.version,
@@ -142,6 +199,36 @@ const server = createServer(async (req, res) => {
 				provider: config.provider,
 				model: config.model,
 				keySet: Boolean(config.apiKey),
+				cwd: WORKSPACE,
+				repoCloned: summary.cloned,
+				repoBranch: summary.branch ?? null,
+				repoUrl: config.repoUrl ?? "",
+				changedFiles: summary.files.length,
+			});
+		}
+
+		// Diagnostic: proves the execution environment (shell + file I/O) works on
+		// this device, which is what the agent's read/write/edit/bash tools use.
+		if (req.method === "GET" && req.url === "/selftest") {
+			const env = new NodeExecutionEnv({ cwd: WORKSPACE, shellPath: SHELL });
+			let output = "";
+			const exec = await env.exec(
+				"echo pocket-agent-shell-ok && pwd",
+				{ onOutput: (chunk) => { output += chunk; } },
+				ctx,
+			);
+			const name = `selftest-${Date.now()}.txt`;
+			const wrote = await env.writeFile(name, "written by the agent environment", ctx);
+			const back = await env.readTextFile(name, ctx);
+			await env.remove(name, undefined, ctx);
+			return json(res, 200, {
+				ok: true,
+				shellPath: SHELL,
+				exitCode: exec.ok ? exec.value.exitCode : null,
+				shellError: exec.ok ? null : String(exec.error?.message ?? exec.error),
+				output: output.trim(),
+				fileWrite: wrote.ok,
+				fileRead: back.ok ? back.value : null,
 			});
 		}
 
@@ -150,8 +237,8 @@ const server = createServer(async (req, res) => {
 			config = { ...config, ...body };
 			saveConfig(config);
 			applyKey(config.provider, config.apiKey);
-			await root.configure({ model: { provider: config.provider, modelId: config.model } }, ctx);
-			return send(res, 200, { ok: true, provider: config.provider, model: config.model });
+			await root.configure({ model: { provider: config.provider, modelId: config.model }, cwd: WORKSPACE }, ctx);
+			return json(res, 200, { ok: true, provider: config.provider, model: config.model });
 		}
 
 		if (req.method === "POST" && req.url === "/chat") {
@@ -165,15 +252,47 @@ const server = createServer(async (req, res) => {
 				};
 				saveConfig(config);
 				applyKey(config.provider, config.apiKey);
-				await root.configure({ model: { provider: config.provider, modelId: config.model } }, ctx);
+				await root.configure({ model: { provider: config.provider, modelId: config.model }, cwd: WORKSPACE }, ctx);
 			}
 			const result = await ask(String(body.message ?? ""));
-			return send(res, result.error ? 500 : 200, result);
+			return json(res, result.error ? 500 : 200, result);
 		}
 
-		send(res, 404, { error: "not found" });
+		if (req.method === "POST" && req.url === "/repo/clone") {
+			const body = JSON.parse((await readBody(req)) || "{}");
+			const url = String(body.url ?? config.repoUrl ?? "");
+			const token = String(body.token ?? config.repoToken ?? "");
+			if (!url) return json(res, 400, { error: "repo url required" });
+			config = { ...config, repoUrl: url, repoToken: token };
+			saveConfig(config);
+			await repo.clone({ dir: WORKSPACE, url, token });
+			return json(res, 200, { ok: true, ...(await repoSummary()) });
+		}
+
+		if (req.method === "GET" && req.url === "/repo/status") {
+			return json(res, 200, { ok: true, ...(await repoSummary()) });
+		}
+
+		if (req.method === "GET" && req.url === "/repo/diff") {
+			return text(res, 200, await repo.diff({ dir: WORKSPACE }));
+		}
+
+		if (req.method === "POST" && req.url === "/repo/commit") {
+			const body = JSON.parse((await readBody(req)) || "{}");
+			const result = await repo.commit({ dir: WORKSPACE, message: String(body.message ?? "") });
+			return json(res, 200, { ok: true, ...result });
+		}
+
+		if (req.method === "POST" && req.url === "/repo/push") {
+			const body = JSON.parse((await readBody(req)) || "{}");
+			const token = String(body.token ?? config.repoToken ?? "");
+			const result = await repo.push({ dir: WORKSPACE, token });
+			return json(res, 200, { ok: true, ...result });
+		}
+
+		json(res, 404, { error: "not found" });
 	} catch (error) {
-		send(res, 500, { error: error instanceof Error ? error.message : String(error) });
+		json(res, 500, { error: error instanceof Error ? error.message : String(error) });
 	}
 });
 
@@ -186,4 +305,5 @@ server.listen(PORT, "127.0.0.1", () => {
 	}
 	console.log(`pocket-agent brain listening on http://127.0.0.1:${PORT}`);
 	console.log(`provider=${config.provider} model=${config.model} key=${config.apiKey ? "set" : "MISSING"}`);
+	console.log(`workspace=${WORKSPACE} shell=${SHELL}`);
 });

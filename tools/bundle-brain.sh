@@ -16,8 +16,12 @@ fi
 
 mkdir -p "$(dirname "$OUT")"
 echo "== bundling brain/server.mjs"
+# isomorphic-git is CJS; without a real require() its require("buffer") throws
+# "Dynamic require of buffer is not supported" in ESM output.
+BANNER='import { createRequire } from "node:module"; const require = createRequire(import.meta.url);'
 node_modules/.bin/esbuild server.mjs \
 	--bundle --platform=node --format=esm --target=node24 \
+	--banner:js="$BANNER" \
 	--outfile="$OUT" --log-level=warning
 
 echo "== brain bundle: $(du -h "$OUT" | cut -f1) -> $OUT"

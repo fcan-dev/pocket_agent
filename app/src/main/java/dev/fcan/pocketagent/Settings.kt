@@ -7,6 +7,8 @@ data class Settings(
 	val provider: String = "openai",
 	val model: String = "gpt-4o-mini",
 	val apiKey: String = "",
+	val repoUrl: String = "https://github.com/fcan-dev/pocket_agent.git",
+	val repoToken: String = "",
 ) {
 	val isConfigured: Boolean get() = apiKey.isNotBlank()
 }
@@ -19,6 +21,8 @@ class SettingsStore(context: Context) {
 		provider = prefs.getString("provider", null) ?: "openai",
 		model = prefs.getString("model", null) ?: "gpt-4o-mini",
 		apiKey = prefs.getString("apiKey", null) ?: "",
+		repoUrl = prefs.getString("repoUrl", null) ?: "https://github.com/fcan-dev/pocket_agent.git",
+		repoToken = prefs.getString("repoToken", null) ?: "",
 	)
 
 	fun save(s: Settings) {
@@ -27,6 +31,8 @@ class SettingsStore(context: Context) {
 			.putString("provider", s.provider)
 			.putString("model", s.model)
 			.putString("apiKey", s.apiKey)
+			.putString("repoUrl", s.repoUrl)
+			.putString("repoToken", s.repoToken)
 			.apply()
 	}
 }

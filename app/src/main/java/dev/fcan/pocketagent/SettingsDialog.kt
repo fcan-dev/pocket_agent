@@ -25,6 +25,8 @@ fun SettingsDialog(
 	var provider by remember { mutableStateOf(initial.provider) }
 	var model by remember { mutableStateOf(initial.model) }
 	var apiKey by remember { mutableStateOf(initial.apiKey) }
+	var repoUrl by remember { mutableStateOf(initial.repoUrl) }
+	var repoToken by remember { mutableStateOf(initial.repoToken) }
 
 	AlertDialog(
 		onDismissRequest = onDismiss,
@@ -55,11 +57,23 @@ fun SettingsDialog(
 					label = { Text("API key") },
 					modifier = Modifier.fillMaxWidth(),
 				)
+				OutlinedTextField(
+					value = repoUrl,
+					onValueChange = { repoUrl = it },
+					label = { Text("Repo URL (its own source)") },
+					modifier = Modifier.fillMaxWidth(),
+				)
+				OutlinedTextField(
+					value = repoToken,
+					onValueChange = { repoToken = it },
+					label = { Text("GitHub token (to push)") },
+					modifier = Modifier.fillMaxWidth(),
+				)
 			}
 		},
 		confirmButton = {
 			TextButton(onClick = {
-				onSave(Settings(brainUrl.trim(), provider.trim(), model.trim(), apiKey.trim()))
+				onSave(Settings(brainUrl.trim(), provider.trim(), model.trim(), apiKey.trim(), repoUrl.trim(), repoToken.trim()))
 			}) { Text("Save") }
 		},
 		dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },

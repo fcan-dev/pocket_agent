@@ -67,6 +67,7 @@ fun PocketAgentApp() {
 
 	var settings by remember { mutableStateOf(store.load()) }
 	var showSettings by remember { mutableStateOf(false) }
+	var showChanges by remember { mutableStateOf(false) }
 	var messages by remember { mutableStateOf(listOf(Msg("agent", "Talk to me."))) }
 	var input by remember { mutableStateOf("") }
 	var busy by remember { mutableStateOf(false) }
@@ -94,7 +95,10 @@ fun PocketAgentApp() {
 		topBar = {
 			TopAppBar(
 				title = { Text("Pocket Agent") },
-				actions = { TextButton(onClick = { showSettings = true }) { Text("Settings") } },
+				actions = {
+					TextButton(onClick = { showChanges = true }) { Text("Changes") }
+					TextButton(onClick = { showSettings = true }) { Text("Settings") }
+				},
 			)
 		},
 	) { padding ->
@@ -166,6 +170,16 @@ fun PocketAgentApp() {
 			},
 		)
 	}
+
+	if (showChanges) {
+		ChangesDialog(
+			baseUrl = settings.brainUrl,
+			repoUrl = settings.repoUrl,
+			token = settings.repoToken,
+			onDismiss = { showChanges = false },
+			onChanged = { restartKey += 1 },
+		)
+	}
 }
 
 @Composable
@@ -188,6 +202,15 @@ fun BrainStatus(health: Health?, startNote: String, logTail: String, onRestart: 
 		Row(verticalAlignment = Alignment.CenterVertically) {
 			Text(label, modifier = Modifier.weight(1f), style = MaterialTheme.typography.labelLarge)
 			TextButton(onClick = onRestart) { Text("Restart") }
+		}
+		if (ok) {
+			val repoLine = if (health.repoCloned) {
+				"repo: ${health.repoBranch ?: "?"} · " +
+					if (health.changedFiles == 0) "no changes" else "${health.changedFiles} changed"
+			} else {
+				"repo: not cloned — open Changes"
+			}
+			Text(repoLine, style = MaterialTheme.typography.labelSmall)
 		}
 		if (!ok) {
 			Text("launch: $startNote", style = MaterialTheme.typography.labelSmall)

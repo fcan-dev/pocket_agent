@@ -2,6 +2,7 @@ package dev.fcan.pocketagent
 
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import org.json.JSONArray
 import org.json.JSONObject
 import java.io.BufferedReader
 import java.net.HttpURLConnection
@@ -15,7 +16,15 @@ data class Health(
 	val provider: String,
 	val model: String,
 	val keySet: Boolean,
+	val cwd: String,
+	val repoCloned: Boolean,
+	val repoBranch: String?,
+	val changedFiles: Int,
 )
+
+data class RepoFile(val path: String, val state: String)
+
+data class RepoStatus(val cloned: Boolean, val branch: String?, val files: List<RepoFile>)
 
 /** Talks to the brain running on the phone at [Settings.brainUrl]. */
 object Brain {
@@ -33,12 +42,36 @@ object Brain {
 		return code to (stream?.bufferedReader()?.use(BufferedReader::readText).orEmpty())
 	}
 
-	suspend fun health(baseUrl: String): Health? = withContext(Dispatchers.IO) {
-		val conn = open("${baseUrl.trimEnd('/')}/health", "GET", 3_000)
+	private suspend fun call(
+		baseUrl: String,
+		path: String,
+		method: String,
+		body: JSONObject? = null,
+		readTimeoutMs: Int = 30_000,
+	): String = withContext(Dispatchers.IO) {
+		val conn = open("${baseUrl.trimEnd('/')}$path", method, readTimeoutMs)
 		try {
+			if (body != null) {
+				conn.doOutput = true
+				conn.outputStream.use { it.write(body.toString().toByteArray()) }
+			}
 			val (code, text) = read(conn)
-			if (code !in 200..299) return@withContext null
-			val json = JSONObject(text)
+			if (code !in 200..299) {
+				val json = runCatching { JSONObject(text) }.getOrNull()
+				val detail = json?.optString("detail").orEmpty()
+				val reason = json?.optString("reason").orEmpty()
+				val error = json?.optString("error").orEmpty()
+				error(detail.ifBlank { reason }.ifBlank { error }.ifBlank { "HTTP $code: $text" })
+			}
+			text
+		} finally {
+			conn.disconnect()
+		}
+	}
+
+	suspend fun health(baseUrl: String): Health? = withContext(Dispatchers.IO) {
+		try {
+			val json = JSONObject(call(baseUrl, "/health", "GET", null, 3_000))
 			if (!json.optBoolean("ok")) return@withContext null
 			Health(
 				node = json.optString("node", "?"),
@@ -48,35 +81,46 @@ object Brain {
 				provider = json.optString("provider", "?"),
 				model = json.optString("model", "?"),
 				keySet = json.optBoolean("keySet", false),
+				cwd = json.optString("cwd", ""),
+				repoCloned = json.optBoolean("repoCloned", false),
+				repoBranch = json.optString("repoBranch").ifBlank { null },
+				changedFiles = json.optInt("changedFiles", 0),
 			)
 		} catch (t: Throwable) {
 			null
-		} finally {
-			conn.disconnect()
 		}
 	}
 
-	suspend fun chat(settings: Settings, message: String): String = withContext(Dispatchers.IO) {
-		val conn = open("${settings.brainUrl.trimEnd('/')}/chat", "POST", 300_000).apply { doOutput = true }
-		try {
-			val body = JSONObject()
-				.put("message", message)
-				.put("provider", settings.provider)
-				.put("model", settings.model)
-				.put("apiKey", settings.apiKey)
-				.toString()
-			conn.outputStream.use { it.write(body.toByteArray()) }
-
-			val (code, text) = read(conn)
-			if (code !in 200..299) {
-				val json = runCatching { JSONObject(text) }.getOrNull()
-				val detail = json?.optString("detail").orEmpty()
-				val reason = json?.optString("reason").orEmpty()
-				error(detail.ifBlank { reason }.ifBlank { "brain returned HTTP $code: $text" })
-			}
-			JSONObject(text).optString("reply", text)
-		} finally {
-			conn.disconnect()
-		}
+	suspend fun chat(settings: Settings, message: String): String {
+		val body = JSONObject()
+			.put("message", message)
+			.put("provider", settings.provider)
+			.put("model", settings.model)
+			.put("apiKey", settings.apiKey)
+		return JSONObject(call(settings.brainUrl, "/chat", "POST", body, 600_000)).optString("reply", "")
 	}
+
+	suspend fun repoStatus(baseUrl: String): RepoStatus {
+		val json = JSONObject(call(baseUrl, "/repo/status", "GET"))
+		val files = json.optJSONArray("files") ?: JSONArray()
+		return RepoStatus(
+			cloned = json.optBoolean("cloned", false),
+			branch = json.optString("branch").ifBlank { null },
+			files = (0 until files.length()).map { i ->
+				val f = files.getJSONObject(i)
+				RepoFile(f.optString("path"), f.optString("state"))
+			},
+		)
+	}
+
+	suspend fun repoDiff(baseUrl: String): String = call(baseUrl, "/repo/diff", "GET", null, 60_000)
+
+	suspend fun repoClone(baseUrl: String, url: String, token: String): String =
+		call(baseUrl, "/repo/clone", "POST", JSONObject().put("url", url).put("token", token), 300_000)
+
+	suspend fun repoCommit(baseUrl: String, message: String): String =
+		call(baseUrl, "/repo/commit", "POST", JSONObject().put("message", message))
+
+	suspend fun repoPush(baseUrl: String, token: String): String =
+		call(baseUrl, "/repo/push", "POST", JSONObject().put("token", token), 300_000)
 }
