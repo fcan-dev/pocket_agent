@@ -161,5 +161,8 @@ export async function push({ dir, token, branch, remoteUrl }, deps = {}) {
 		onAuth: () => auth(token),
 	});
 
-	return { ref, ...result };
+	// The app watches the run that builds this commit, so it needs the commit.
+	const sha = await headOid(dir);
+
+	return { ref, sha, ...result };
 }

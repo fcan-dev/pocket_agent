@@ -231,6 +231,7 @@ fun PocketAgentApp() {
 					busy = busy,
 					baseUrl = settings.brainUrl,
 					repoToken = settings.repoToken,
+					repoUrl = settings.repoUrl,
 					summaries = listOfNotNull(shellSummary, canvasSummary),
 					onRepoChanged = { repoTick += 1 },
 					onInput = { input = it },

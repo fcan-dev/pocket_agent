@@ -135,7 +135,9 @@ object Brain {
 	suspend fun repoCommit(baseUrl: String, target: RepoTarget, message: String): String =
 		call(baseUrl, "/repo/${target.slug}/commit", "POST", JSONObject().put("message", message))
 
-	/** Returns the pushed ref. The shell lane's reply is what the build poller watches. */
-	suspend fun repoPush(baseUrl: String, target: RepoTarget, token: String): String =
-		call(baseUrl, "/repo/${target.slug}/push", "POST", JSONObject().put("token", token), 300_000)
+	/** Pushes, then returns the sha that was pushed, so a build can be watched. */
+	suspend fun repoPush(baseUrl: String, target: RepoTarget, token: String): String {
+		val response = call(baseUrl, "/repo/${target.slug}/push", "POST", JSONObject().put("token", token), 300_000)
+		return runCatching { JSONObject(response).optString("sha") }.getOrDefault("")
+	}
 }

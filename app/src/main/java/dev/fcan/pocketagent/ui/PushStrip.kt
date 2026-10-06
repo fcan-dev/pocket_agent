@@ -26,12 +26,17 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import dev.fcan.pocketagent.Brain
+import dev.fcan.pocketagent.BuildState
+import dev.fcan.pocketagent.BuildStatus
 import dev.fcan.pocketagent.RepoTarget
 import dev.fcan.pocketagent.RepoSummary
 import dev.fcan.pocketagent.canPush
+import dev.fcan.pocketagent.fetchBuildStatus
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 /**
@@ -45,6 +50,7 @@ import kotlinx.coroutines.launch
 @Composable
 fun PushStrip(
 	baseUrl: String,
+	repoUrl: String,
 	summary: RepoSummary,
 	token: String,
 	onChanged: () -> Unit,
@@ -55,11 +61,27 @@ fun PushStrip(
 	var message by remember { mutableStateOf("") }
 	var busy by remember { mutableStateOf(false) }
 	var note by remember { mutableStateOf("") }
+	var pushedSha by remember { mutableStateOf("") }
+	var build by remember { mutableStateOf<BuildStatus?>(null) }
 	val scope = rememberCoroutineScope()
+	val uriHandler = LocalUriHandler.current
 
 	LaunchedEffect(baseUrl, summary.files.size, expanded) {
 		if (expanded) {
 			diff = runCatching { Brain.repoDiff(baseUrl, summary.target) }.getOrDefault("")
+		}
+	}
+
+	// Watch the run for a pushed commit. Stops on a terminal state, and gives up after
+	// fifteen minutes so a run that never appears cannot poll forever.
+	LaunchedEffect(pushedSha) {
+		if (pushedSha.isBlank()) return@LaunchedEffect
+		val deadline = System.currentTimeMillis() + 15 * 60_000
+		while (System.currentTimeMillis() < deadline) {
+			val status = fetchBuildStatus(repoUrl, token, pushedSha)
+			if (status != null) build = status
+			if (status?.state == BuildState.Success || status?.state == BuildState.Failure) return@LaunchedEffect
+			delay(5_000)
 		}
 	}
 
@@ -143,9 +165,14 @@ fun PushStrip(
 					busy = true
 					scope.launch {
 						note = runCatching {
-							Brain.repoPush(baseUrl, summary.target, token)
-							onChanged()
-							if (summary.target.triggersBuild) "Pushed. Building." else "Pushed."
+							val sha = Brain.repoPush(baseUrl, summary.target, token)
+							if (summary.target.triggersBuild && sha.isNotBlank()) {
+								pushedSha = sha
+								build = null
+								"Pushed. Watching the build."
+							} else {
+								"Pushed."
+							}
 						}.getOrElse { it.message ?: "Push failed" }
 						busy = false
 					}
@@ -165,6 +192,37 @@ fun PushStrip(
 
 		if (note.isNotBlank()) {
 			Text(note, style = MaterialTheme.typography.labelSmall, color = TextMuted)
+		}
+
+		build?.let { status ->
+			BuildRow(status) { url -> uriHandler.openUri(url) }
+		}
+	}
+}
+
+/** The build's state, and on failure a way to open the run rather than guess. */
+@Composable
+private fun BuildRow(status: BuildStatus, onOpen: (String) -> Unit) {
+	val (label, colour) = when (status.state) {
+		BuildState.Queued -> "Queued" to TextMuted
+		BuildState.Running -> "Building" to Accent
+		BuildState.Success -> "Built" to Accent
+		BuildState.Failure -> "Build failed" to Danger
+		BuildState.Unknown -> "Waiting for the run" to TextFaint
+	}
+
+	Row(verticalAlignment = Alignment.CenterVertically) {
+		Text(label, style = MaterialTheme.typography.labelLarge, color = colour)
+		Text(
+			text = status.detail,
+			style = MaterialTheme.typography.labelSmall,
+			color = TextFaint,
+			modifier = Modifier.weight(1f).padding(start = 8.dp),
+		)
+		if (status.runUrl != null && status.state == BuildState.Failure) {
+			TextButton(onClick = { onOpen(status.runUrl) }) {
+				Text("Open run", color = Accent, style = MaterialTheme.typography.labelSmall)
+			}
 		}
 	}
 }

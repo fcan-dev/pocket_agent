@@ -76,6 +76,7 @@ fun ChatPanel(
 	busy: Boolean,
 	baseUrl: String,
 	repoToken: String,
+	repoUrl: String,
 	summaries: List<RepoSummary>,
 	onRepoChanged: () -> Unit,
 	onInput: (String) -> Unit,
@@ -121,6 +122,7 @@ fun ChatPanel(
 		summaries.filter { pushStripVisible(it) }.forEach { summary ->
 			PushStrip(
 				baseUrl = baseUrl,
+				repoUrl = repoUrl,
 				summary = summary,
 				token = repoToken,
 				onChanged = onRepoChanged,
