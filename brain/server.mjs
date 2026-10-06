@@ -12,6 +12,9 @@
 //   POST /repo/push       -> { token }
 import { createServer } from "node:http";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { serveCanvasRequest } from "./canvas.mjs";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { createModels } from "@earendil-works/pi-ai/models";
 import { anthropicProvider } from "@earendil-works/pi-ai/providers/anthropic";
@@ -32,17 +35,24 @@ import { CodingTools } from "@earendil-works/pi-durable/tools";
 import * as repo from "./git.mjs";
 
 const ctx = BACKGROUND_CONTEXT;
-const CONFIG_PATH = new URL("./config.json", import.meta.url).pathname;
-const DB_PATH = new URL("./session.sqlite", import.meta.url).pathname;
-const PID_PATH = new URL("./brain.pid", import.meta.url).pathname;
+
+// Where the brain keeps its own state. Overridable so tests never write into the
+// source tree (which is how config.json once got committed).
+const DATA_DIR = process.env.BRAIN_DIR ?? dirname(fileURLToPath(import.meta.url));
+const CONFIG_PATH = join(DATA_DIR, "config.json");
+const DB_PATH = join(DATA_DIR, "session.sqlite");
+const PID_PATH = join(DATA_DIR, "brain.pid");
 const PORT = Number(process.env.PORT ?? 8787);
 const STARTED_AT = Date.now();
 
 // The agent's working directory. Once a repo is cloned it is the repo root, so
 // "edit your own source" is just editing files here.
-const WORKSPACE = process.env.WORKSPACE ?? new URL("./workspace", import.meta.url).pathname;
+const WORKSPACE = process.env.WORKSPACE ?? join(DATA_DIR, "workspace");
+// The hot layer: widgets and miniapps the user builds. Served over HTTP.
+const CANVAS_DIR = process.env.CANVAS_DIR ?? join(DATA_DIR, "canvas");
 const SHELL = process.env.SHELL_PATH ?? "/system/bin/sh";
 mkdirSync(WORKSPACE, { recursive: true });
+mkdirSync(CANVAS_DIR, { recursive: true });
 
 /** provider id -> env var the built-in provider factory reads. */
 const ENV_BY_PROVIDER = {
@@ -188,6 +198,9 @@ async function repoSummary() {
 
 const server = createServer(async (req, res) => {
 	try {
+		// Canvas files are served before anything else, since they are the hot path.
+		if (serveCanvasRequest(CANVAS_DIR, req.url ?? "/", res)) return;
+
 		if (req.method === "GET" && req.url === "/health") {
 			const summary = await repoSummary();
 			return json(res, 200, {
@@ -306,4 +319,5 @@ server.listen(PORT, "127.0.0.1", () => {
 	console.log(`pocket-agent brain listening on http://127.0.0.1:${PORT}`);
 	console.log(`provider=${config.provider} model=${config.model} key=${config.apiKey ? "set" : "MISSING"}`);
 	console.log(`workspace=${WORKSPACE} shell=${SHELL}`);
+	console.log(`canvas=${CANVAS_DIR}`);
 });
