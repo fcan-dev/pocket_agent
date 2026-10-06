@@ -106,6 +106,8 @@ fun ChatPanel(
 
 		BrainHealth(health = health, startNote = startNote, logTail = logTail, onRestart = onRestart)
 
+		PromptSection(baseUrl = baseUrl)
+
 		update?.let {
 			UpdateStrip(update = it, busy = updateBusy, note = updateNote, onInstall = onInstall)
 		}

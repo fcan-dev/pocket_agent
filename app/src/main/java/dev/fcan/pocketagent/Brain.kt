@@ -99,14 +99,20 @@ object Brain {
 		return JSONObject(call(settings.brainUrl, "/chat", "POST", body, 600_000)).optString("reply", "")
 	}
 
-	suspend fun canvasItems(baseUrl: String): List<CanvasItem> =
-		// A canvas that cannot read its manifest still draws: the empty state is a
+	suspend fun canvasItems(baseUrl: String): List<CanvasItem> =		// A canvas that cannot read its manifest still draws: the empty state is a
 		// better answer than an exception on the only screen in the app.
 		runCatching { parseItems(call(baseUrl, "/canvas/manifest.json", "GET", null, 8_000)) }
 			.getOrDefault(emptyList())
 
-	suspend fun repoStatus(baseUrl: String, target: RepoTarget): RepoSummary {
-		val json = JSONObject(call(baseUrl, "/repo/${target.slug}/status", "GET"))
+	/** The user's system prompt, as the brain currently has it. */
+	suspend fun fetchSystemPrompt(baseUrl: String): String =
+		runCatching { parseSystemPrompt(call(baseUrl, "/config", "GET", null, 8_000)) }.getOrDefault("")
+
+	/** Writing it through means the next turn uses it, with no restart. */
+	suspend fun saveSystemPrompt(baseUrl: String, prompt: String): String =
+		call(baseUrl, "/config", "POST", JSONObject().put("systemPrompt", prompt))
+
+	suspend fun repoStatus(baseUrl: String, target: RepoTarget): RepoSummary {		val json = JSONObject(call(baseUrl, "/repo/${target.slug}/status", "GET"))
 		val files = json.optJSONArray("files") ?: JSONArray()
 		return RepoSummary(
 			target = target,

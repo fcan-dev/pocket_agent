@@ -110,7 +110,14 @@ const DEFAULT_CONFIG = {
 	repoToken: "",
 	canvasUrl: "",
 	canvasToken: "",
+	systemPrompt: "",
 };
+
+/** The instructions the user may rewrite. Replacing this does not cost the agent its bearings. */
+const DEFAULT_PREAMBLE =
+	"You are Pocket Agent, a coding agent running on the user's phone. " +
+	"Inspect files before changing them, keep changes small and focused, and say plainly what " +
+	"you changed and why. The user reviews your changes and decides whether to commit and push them.";
 
 function loadConfig() {
 	try {
@@ -136,18 +143,18 @@ applyKey(config.provider, config.apiKey);
 const models = createModels();
 for (const factory of FACTORIES) models.setProvider(factory());
 
-// What the agent is, and where it works.
+// What the agent is, and where it works. The preamble is the user's to rewrite; the
+// paths are facts about this device and are not.
 const PocketAgent = defineExtension({
 	name: "pocket-agent",
 	sections: [
+		section("preamble", () => config.systemPrompt?.trim() || DEFAULT_PREAMBLE, { tag: false }),
 		section(
-			"preamble",
+			"paths",
 			() =>
-				"You are Pocket Agent, a coding agent running on the user's phone. " +
-				"Your working directory is a git clone of your own source repository, so the files you " +
-				"edit are your own implementation. Inspect files before changing them, keep changes small " +
-				"and focused, and say plainly what you changed and why. The user reviews your changes and " +
-				"decides whether to commit and push them.",
+				`Your working directory is a git clone of your own source, so files under it are your own ` +
+				`implementation. The canvas lives at ${CANVAS_DIR}: everything listed in its canvas.json is ` +
+				`what the user sees on screen. Write there to add something the user can see immediately.`,
 			{ tag: false },
 		),
 		section("cwd", (input) => input.env?.cwd),
@@ -323,6 +330,14 @@ const server = createServer(async (req, res) => {
 				output: output.trim(),
 				fileWrite: wrote.ok,
 				fileRead: back.ok ? back.value : null,
+			});
+		}
+
+		if (req.method === "GET" && req.url === "/config") {
+			return json(res, 200, {
+				provider: config.provider,
+				model: config.model,
+				systemPrompt: config.systemPrompt ?? "",
 			});
 		}
 
