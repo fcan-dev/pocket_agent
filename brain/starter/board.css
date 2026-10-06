@@ -138,6 +138,18 @@ html, body {
 	background: var(--surface-2);
 }
 
+/* An item whose kind this build does not know yet. Names the kind so the user can
+   see what is waiting, rather than the tile looking broken. */
+.tile .pending {
+	margin: 0;
+	padding: 16px 12px;
+	color: var(--faint);
+	font-size: 13px;
+	flex: 1;
+	display: flex;
+	align-items: center;
+}
+
 @media (min-width: 720px) {
 	.grid { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 }

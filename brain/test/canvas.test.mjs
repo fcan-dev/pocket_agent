@@ -4,7 +4,7 @@ import { mkdir, mkdtemp, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test, { after, before } from "node:test";
-import { contentTypeFor, resolveCanvasPath } from "../canvas.mjs";
+import { contentTypeFor, parseManifest, resolveCanvasPath } from "../canvas.mjs";
 
 test("resolves a normal file inside the root", () => {
 	assert.equal(resolveCanvasPath("/root", "/canvas/index.html"), "/root/index.html");
@@ -31,6 +31,48 @@ test("maps content types", () => {
 	assert.equal(contentTypeFor("a.js"), "text/javascript; charset=utf-8");
 	assert.equal(contentTypeFor("a.css"), "text/css; charset=utf-8");
 	assert.equal(contentTypeFor("a.unknown"), "text/plain; charset=utf-8");
+});
+
+// --- manifest parsing ---
+// The agent writes canvas.json unattended, so one bad entry must never blank the canvas.
+
+test("parses a well formed manifest", () => {
+	const { items } = parseManifest(JSON.stringify({ items: [{ id: "clock", kind: "webview", title: "Clock", size: "2x1" }] }));
+	assert.deepEqual(items, [{ id: "clock", kind: "webview", title: "Clock", size: "2x1" }]);
+});
+
+test("defaults kind to webview and title to the id", () => {
+	const { items } = parseManifest(JSON.stringify({ items: [{ id: "clock" }] }));
+	assert.equal(items[0].kind, "webview");
+	assert.equal(items[0].title, "clock");
+});
+
+test("keeps an unknown kind, so the shell can show a placeholder", () => {
+	const { items } = parseManifest(JSON.stringify({ items: [{ id: "gauge", kind: "native-gauge" }] }));
+	assert.equal(items[0].kind, "native-gauge");
+});
+
+test("drops an entry with no usable id", () => {
+	const { items } = parseManifest(JSON.stringify({ items: [{ kind: "webview" }, { id: "" }, { id: "../../etc" }, { id: "ok" }] }));
+	assert.deepEqual(items.map((i) => i.id), ["ok"]);
+});
+
+test("keeps the first of a duplicate id", () => {
+	const { items } = parseManifest(JSON.stringify({ items: [{ id: "a", title: "first" }, { id: "a", title: "second" }] }));
+	assert.equal(items.length, 1);
+	assert.equal(items[0].title, "first");
+});
+
+test("falls back to 1x1 for an unknown size", () => {
+	const { items } = parseManifest(JSON.stringify({ items: [{ id: "a", size: "9x9" }] }));
+	assert.equal(items[0].size, "1x1");
+});
+
+test("a malformed manifest is an empty canvas, not an error", () => {
+	assert.deepEqual(parseManifest("{not json").items, []);
+	assert.deepEqual(parseManifest("null").items, []);
+	assert.deepEqual(parseManifest(JSON.stringify({ items: "nope" })).items, []);
+	assert.deepEqual(parseManifest(JSON.stringify({ items: [null, 7, "x"] })).items, []);
 });
 
 // --- integration: the real server, with a temp canvas dir ---

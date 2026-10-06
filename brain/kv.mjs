@@ -2,31 +2,13 @@
 //
 // localStorage alone is not enough: every widget is served from one origin, so the
 // browser store would be shared between them. Scoping by slug is the whole point.
-import { mkdirSync, readFileSync, readdirSync, renameSync, statSync, writeFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { dirname } from "node:path";
+import { readCanvasManifest } from "./canvas.mjs";
 
-/** Directory names directly under `appsDir` that carry an app.json. */
-export function listWidgetSlugs(appsDir) {
-	let names;
-	try {
-		names = readdirSync(appsDir);
-	} catch {
-		return [];
-	}
-
-	const slugs = [];
-	for (const name of names) {
-		if (name.startsWith(".")) continue;
-		try {
-			const dir = join(appsDir, name);
-			if (!statSync(dir).isDirectory()) continue;
-			if (!statSync(join(dir, "app.json")).isFile()) continue;
-			slugs.push(name);
-		} catch {
-			// Not a widget. Skip it rather than failing the listing.
-		}
-	}
-	return slugs.sort();
+/** Ids in the canvas manifest. The manifest is the authority, not the filesystem. */
+export function listItemIds(root) {
+	return readCanvasManifest(root).items.map((item) => item.id);
 }
 
 /**
@@ -35,7 +17,7 @@ export function listWidgetSlugs(appsDir) {
  * Every read and write re-checks that the slug is still a real widget, so a widget
  * deleted mid-session stops being addressable instead of silently keeping storage.
  */
-export function createWidgetStore({ file, appsDir }) {
+export function createWidgetStore({ file, root }) {
 	const load = () => {
 		try {
 			const parsed = JSON.parse(readFileSync(file, "utf8"));
@@ -54,32 +36,32 @@ export function createWidgetStore({ file, appsDir }) {
 		renameSync(temporary, file);
 	};
 
-	const assertKnown = (slug) => {
-		if (!listWidgetSlugs(appsDir).includes(slug)) {
-			throw new Error(`unknown widget: ${slug}`);
+	const assertKnown = (id) => {
+		if (!listItemIds(root).includes(id)) {
+			throw new Error(`unknown item: ${id}`);
 		}
 	};
 
 	return {
-		get(slug) {
-			assertKnown(slug);
-			const stored = load()[slug];
+		get(id) {
+			assertKnown(id);
+			const stored = load()[id];
 			return stored && typeof stored === "object" ? { ...stored } : {};
 		},
 
-		set(slug, key, value) {
-			assertKnown(slug);
+		set(id, key, value) {
+			assertKnown(id);
 			const state = load();
-			state[slug] = { ...(state[slug] ?? {}), [key]: value };
+			state[id] = { ...(state[id] ?? {}), [key]: value };
 			save(state);
-			return state[slug];
+			return state[id];
 		},
 
-		remove(slug, key) {
-			assertKnown(slug);
+		remove(id, key) {
+			assertKnown(id);
 			const state = load();
-			if (state[slug]) {
-				delete state[slug][key];
+			if (state[id]) {
+				delete state[id][key];
 				save(state);
 			}
 		},

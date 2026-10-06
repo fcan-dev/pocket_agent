@@ -1,82 +1,74 @@
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-import { createWidgetStore, listWidgetSlugs } from "../kv.mjs";
+import { createWidgetStore, listItemIds } from "../kv.mjs";
 
-function makeApps(...slugs) {
-	const appsDir = join(mkdtempSync(join(tmpdir(), "apps-")), "apps");
-	mkdirSync(appsDir, { recursive: true });
-	for (const slug of slugs) {
-		mkdirSync(join(appsDir, slug), { recursive: true });
-		writeFileSync(join(appsDir, slug, "app.json"), JSON.stringify({ name: slug }));
-	}
-	return appsDir;
+function makeRoot(...ids) {
+	const root = mkdtempSync(join(tmpdir(), "kv-"));
+	writeFileSync(
+		join(root, "canvas.json"),
+		JSON.stringify({ items: ids.map((id) => ({ id, kind: "webview" })) }),
+	);
+	return root;
 }
 
-const store = (appsDir) =>
-	createWidgetStore({ file: join(appsDir, "..", "kv.json"), appsDir });
+const store = (root) => createWidgetStore({ file: join(root, "kv.json"), root });
 
-test("lists only directories that carry an app.json", () => {
-	const appsDir = makeApps("weather", "timer");
-	mkdirSync(join(appsDir, "not-a-widget"), { recursive: true });
-	assert.deepEqual(listWidgetSlugs(appsDir).sort(), ["timer", "weather"]);
+test("lists the ids the manifest declares", () => {
+	assert.deepEqual(listItemIds(makeRoot("clock", "notes")).sort(), ["clock", "notes"]);
 });
 
-test("lists nothing when there is no apps directory", () => {
-	assert.deepEqual(listWidgetSlugs("/definitely/not/here"), []);
+test("lists nothing when there is no manifest", () => {
+	assert.deepEqual(listItemIds("/definitely/not/here"), []);
 });
 
-test("sets and gets a value for a known widget", () => {
-	const s = store(makeApps("weather"));
-	s.set("weather", "city", "Ankara");
-	assert.deepEqual(s.get("weather"), { city: "Ankara" });
+test("sets and gets a value for a known item", () => {
+	const s = store(makeRoot("clock"));
+	s.set("clock", "zone", "Europe/Istanbul");
+	assert.deepEqual(s.get("clock"), { zone: "Europe/Istanbul" });
 });
 
-test("keeps widgets isolated", () => {
-	const s = store(makeApps("weather", "timer"));
-	s.set("weather", "city", "Ankara");
-	s.set("timer", "city", "Nowhere");
-	assert.deepEqual(s.get("weather"), { city: "Ankara" });
-	assert.deepEqual(s.get("timer"), { city: "Nowhere" });
+test("keeps items isolated", () => {
+	const s = store(makeRoot("clock", "notes"));
+	s.set("clock", "k", "a");
+	s.set("notes", "k", "b");
+	assert.deepEqual(s.get("clock"), { k: "a" });
+	assert.deepEqual(s.get("notes"), { k: "b" });
 });
 
 test("removes a key without touching the rest", () => {
-	const s = store(makeApps("weather"));
-	s.set("weather", "a", 1);
-	s.set("weather", "b", 2);
-	s.remove("weather", "a");
-	assert.deepEqual(s.get("weather"), { b: 2 });
+	const s = store(makeRoot("clock"));
+	s.set("clock", "a", 1);
+	s.set("clock", "b", 2);
+	s.remove("clock", "a");
+	assert.deepEqual(s.get("clock"), { b: 2 });
 });
 
-test("refuses an unknown slug", () => {
-	const s = store(makeApps("weather"));
-	assert.throws(() => s.set("nope", "a", 1), /unknown widget/);
-	assert.throws(() => s.get("nope"), /unknown widget/);
-	assert.throws(() => s.remove("nope", "a"), /unknown widget/);
+test("refuses an id that is not in the manifest", () => {
+	const s = store(makeRoot("clock"));
+	assert.throws(() => s.set("nope", "a", 1), /unknown item/);
+	assert.throws(() => s.get("nope"), /unknown item/);
+	assert.throws(() => s.remove("nope", "a"), /unknown item/);
 });
 
-test("refuses a widget that no longer exists", () => {
-	const appsDir = makeApps("weather");
-	const s = store(appsDir);
-	s.set("weather", "a", 1);
-	rmSync(join(appsDir, "weather"), { recursive: true, force: true });
-	assert.throws(() => s.get("weather"), /unknown widget/);
+test("refuses an item that has left the manifest", () => {
+	const root = makeRoot("clock");
+	const s = store(root);
+	s.set("clock", "a", 1);
+	writeFileSync(join(root, "canvas.json"), JSON.stringify({ items: [] }));
+	assert.throws(() => s.get("clock"), /unknown item/);
 });
 
 test("survives a corrupt store file", () => {
-	const appsDir = makeApps("weather");
-	const file = join(appsDir, "..", "kv.json");
-	writeFileSync(file, "{not json");
-	const s = createWidgetStore({ file, appsDir });
-	assert.deepEqual(s.get("weather"), {});
+	const root = makeRoot("clock");
+	writeFileSync(join(root, "kv.json"), "{not json");
+	assert.deepEqual(store(root).get("clock"), {});
 });
 
 test("persists across instances", () => {
-	const appsDir = makeApps("weather");
-	store(appsDir).set("weather", "city", "Ankara");
-	assert.deepEqual(store(appsDir).get("weather"), { city: "Ankara" });
+	const root = makeRoot("clock");
+	store(root).set("clock", "zone", "UTC");
+	assert.deepEqual(store(root).get("clock"), { zone: "UTC" });
 });
-
-import { rmSync } from "node:fs";

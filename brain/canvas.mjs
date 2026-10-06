@@ -98,40 +98,52 @@ export function ensureCanvasSeeded(root, starterDir) {
 	return { seeded: files.length > 0, files };
 }
 
+const KNOWN_SIZES = new Set(["1x1", "2x1", "2x2"]);
+
 /**
- * Read every widget manifest under `<root>/apps`. A malformed or missing app.json
- * drops that one tile and leaves the rest of the board working, because the agent
- * writes these files unattended.
+ * Parse a canvas manifest.
+ *
+ * The agent writes this file unattended, so nothing here throws: one bad entry is
+ * dropped, and a bad file yields an empty canvas rather than a blank screen.
  */
-export function listCanvasApps(root) {
-	const appsDir = join(root, "apps");
-	let names;
+export function parseManifest(raw) {
+	let parsed;
 	try {
-		names = readdirSync(appsDir);
+		parsed = JSON.parse(raw);
 	} catch {
-		return [];
+		return { items: [] };
 	}
 
-	const apps = [];
-	for (const name of names.sort()) {
-		if (name.startsWith(".")) continue;
-		if (!statSync(join(appsDir, name)).isDirectory()) continue;
-		try {
-			const raw = readFileSync(join(appsDir, name, "app.json"), "utf8");
-			const manifest = JSON.parse(raw);
-			if (typeof manifest?.name !== "string" || manifest.name.length === 0) continue;
-			const size = ["1x1", "2x1", "2x2"].includes(manifest.size) ? manifest.size : "1x1";
-			apps.push({
-				slug: name,
-				name: manifest.name,
-				icon: typeof manifest.icon === "string" ? manifest.icon : "",
-				size,
-			});
-		} catch {
-			// A missing or malformed manifest means this tile is skipped, not that the board fails.
-		}
+	const list = Array.isArray(parsed?.items) ? parsed.items : [];
+	const seen = new Set();
+	const items = [];
+
+	for (const entry of list) {
+		if (entry === null || typeof entry !== "object") continue;
+
+		const id = typeof entry.id === "string" ? entry.id.trim() : "";
+		if (id === "" || seen.has(id)) continue;
+		if (!/^[A-Za-z0-9._-]+$/.test(id)) continue;
+
+		seen.add(id);
+		items.push({
+			id,
+			kind: typeof entry.kind === "string" && entry.kind !== "" ? entry.kind : "webview",
+			title: typeof entry.title === "string" && entry.title !== "" ? entry.title : id,
+			size: KNOWN_SIZES.has(entry.size) ? entry.size : "1x1",
+		});
 	}
-	return apps;
+
+	return { items };
+}
+
+/** Read and validate `canvas.json` from a canvas root. */
+export function readCanvasManifest(root) {
+	try {
+		return parseManifest(readFileSync(join(root, "canvas.json"), "utf8"));
+	} catch {
+		return { items: [] };
+	}
 }
 
 const RELOAD_SCRIPT = '<script src="/canvas/reload.js"></script>';

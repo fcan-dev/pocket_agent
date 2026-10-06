@@ -38,10 +38,11 @@ test("is idempotent", () => {
 	assert.equal(again.seeded, false);
 });
 
-test("does not create an apps directory", () => {
+test("seeds a canvas manifest", () => {
 	const root = makeRoot();
 	ensureCanvasSeeded(root, STARTER);
-	assert.equal(existsSync(join(root, "apps")), false);
+	assert.ok(existsSync(join(root, "canvas.json")));
+	assert.deepEqual(JSON.parse(readFileSync(join(root, "canvas.json"), "utf8")), { items: [] });
 });
 
 test("the seeded board carries no em-dash", () => {

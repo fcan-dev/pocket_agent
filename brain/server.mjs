@@ -25,7 +25,7 @@ import { createServer } from "node:http";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { ensureCanvasSeeded, listCanvasApps, serveCanvasRequest } from "./canvas.mjs";
+import { ensureCanvasSeeded, readCanvasManifest, serveCanvasRequest } from "./canvas.mjs";
 import { createWidgetStore } from "./kv.mjs";
 import { ensureCanvasRepo, resolveTarget } from "./repos.mjs";
 import { createSseHub, createWatcher } from "./reload.mjs";
@@ -229,7 +229,7 @@ async function repoSummary(target) {
 }
 
 const sse = createSseHub();
-const widgetStore = createWidgetStore({ file: join(DATA_DIR, "widgets.json"), appsDir: join(CANVAS_DIR, "apps") });
+const widgetStore = createWidgetStore({ file: join(DATA_DIR, "widgets.json"), root: CANVAS_DIR });
 // A canvas with no remote is still a repository: local commits and history work
 // with zero setup, and the first push creates the branch on the remote.
 await ensureCanvasRepo(CANVAS_DIR, "canvas");
@@ -240,9 +240,9 @@ const watcher = createWatcher({
 
 const server = createServer(async (req, res) => {
 	try {
-		// The board reads this to know which tiles to render.
-		if (req.method === "GET" && (req.url ?? "").split("?")[0] === "/canvas/apps.json") {
-			return json(res, 200, { apps: listCanvasApps(CANVAS_DIR) });
+		// The shell reads this to know which items to render.
+		if (req.method === "GET" && (req.url ?? "").split("?")[0] === "/canvas/manifest.json") {
+			return json(res, 200, readCanvasManifest(CANVAS_DIR));
 		}
 
 		// Live reload channel. The injected client subscribes here.
