@@ -6,6 +6,7 @@
 	"description": "The pi-durable brain for Pocket Agent. Bundled into the APK and run by the app's own Node runtime.",
 	"scripts": {
 		"start": "node server.mjs",
+		"test": "node --test --test-concurrency=1",
 		"bundle": "esbuild server.mjs --bundle --platform=node --format=esm --target=node24 --banner:js='import { createRequire } from \"node:module\"; const require = createRequire(import.meta.url);' --outfile=../app/src/main/assets/brain/main.mjs"
 	},
 	"dependencies": {

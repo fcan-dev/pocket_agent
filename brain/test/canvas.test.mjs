@@ -102,7 +102,10 @@ before(async () => {
 
 	const brainDir = await mkdtemp(join(tmpdir(), "braindata-"));
 	const workspace = await mkdtemp(join(tmpdir(), "workspace-"));
-	const port = 8800 + Math.floor(Math.random() * 900);
+	// A fixed port per file. These ranges used to be random and overlapping, so
+	// two files could pick the same port when the suite runs in parallel: one brain
+	// lost the bind, and the other file's tests then talked to the wrong canvas.
+	const port = 8831;
 	base = `http://127.0.0.1:${port}`;
 
 	child = spawn(process.execPath, ["server.mjs"], {

@@ -43,7 +43,7 @@ before(async () => {
 	await writeFile(join(canvasDir, "data.json"), '{"reload":"/canvas/reload.js"}');
 	const brainDir = await mkdtemp(join(tmpdir(), "inject-brain-"));
 	const workspace = await mkdtemp(join(tmpdir(), "inject-ws-"));
-	const port = 8900 + Math.floor(Math.random() * 90);
+	const port = 8832;
 	base = `http://127.0.0.1:${port}`;
 
 	child = spawn(process.execPath, ["server.mjs"], {
