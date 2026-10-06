@@ -121,3 +121,5 @@ Or just push — GitHub Actions does both and uploads the APK as an artifact.
   one revert away.
 - **Experimental dependency.** pi-durable is experimental and its API changes between releases.
   Versions are pinned exactly in `brain/package.json`.
+
+_This commit was made from the app itself._
