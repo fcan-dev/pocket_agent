@@ -81,6 +81,7 @@ fun BubbleSheet(
 	busy: Boolean,
 	onInput: (String) -> Unit,
 	onSend: () -> Unit,
+	onStop: () -> Unit,
 	onOpenInChat: () -> Unit,
 	onDismiss: () -> Unit,
 	modifier: Modifier = Modifier,
@@ -147,7 +148,7 @@ fun BubbleSheet(
 				Transcript(parts = parts, streaming = busy, modifier = Modifier.weight(1f))
 			}
 
-			Composer(input = input, busy = busy, onInput = onInput, onSend = onSend)
+			Composer(input = input, busy = busy, onInput = onInput, onSend = onSend, onStop = onStop)
 		}
 	}
 }

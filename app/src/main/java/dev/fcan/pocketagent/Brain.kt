@@ -198,6 +198,10 @@ object Brain {
 	suspend fun chatHistory(baseUrl: String): List<Part> =
 		parseParts(call(baseUrl, "/chat/history", "GET", null, 10_000))
 
+	/** Stops the run in flight, so a hung or retrying request cannot hold the conversation. */
+	suspend fun abortChat(baseUrl: String): String =
+		call(baseUrl, "/chat/abort", "POST", JSONObject(), 15_000)
+
 	/** Model ids a provider offers; null when the brain does not answer. */
 	suspend fun models(baseUrl: String, provider: String): List<String>? {
 		val json = runCatching {

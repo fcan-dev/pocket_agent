@@ -35,6 +35,7 @@ fun ChatScreen(
 	busy: Boolean,
 	onInput: (String) -> Unit,
 	onSend: () -> Unit,
+	onStop: () -> Unit,
 	modifier: Modifier = Modifier,
 ) {
 	Column(modifier = modifier) {
@@ -49,7 +50,7 @@ fun ChatScreen(
 		} else {
 			Transcript(parts = parts, streaming = busy, modifier = Modifier.weight(1f))
 		}
-		Composer(input = input, busy = busy, onInput = onInput, onSend = onSend)
+		Composer(input = input, busy = busy, onInput = onInput, onSend = onSend, onStop = onStop)
 	}
 }
 
@@ -63,6 +64,7 @@ fun Composer(
 	busy: Boolean,
 	onInput: (String) -> Unit,
 	onSend: () -> Unit,
+	onStop: () -> Unit,
 	modifier: Modifier = Modifier,
 ) {
 	Row(
@@ -80,12 +82,19 @@ fun Composer(
 			keyboardActions = KeyboardActions(onSend = { if (input.isNotBlank() && !busy) onSend() }),
 		)
 		Spacer(Modifier.width(10.dp))
-		Button(
-			enabled = !busy && input.isNotBlank(),
-			onClick = onSend,
-			shape = ShapeScale.pill,
-		) {
-			Text(if (busy) "Sending" else "Send")
+		if (busy) {
+			// A run that is retrying a slow model request can look frozen; Stop is the way out.
+			Button(onClick = onStop, shape = ShapeScale.pill) {
+				Text("Stop")
+			}
+		} else {
+			Button(
+				enabled = input.isNotBlank(),
+				onClick = onSend,
+				shape = ShapeScale.pill,
+			) {
+				Text("Send")
+			}
 		}
 	}
 }

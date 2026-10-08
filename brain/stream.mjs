@@ -23,11 +23,24 @@ export function createStreamState() {
 
 /** The ordered blocks of an assistant message, in the shape the app renders. */
 export function messageBlocks(message) {
+	// Only a `toolUse` message starts a tool round; a call on any other terminal
+	// message (a failed or truncated one) never runs, so it must not render as a
+	// spinner the app waits on forever.
+	const runsTools = message?.stopReason === undefined || message?.stopReason === "toolUse";
 	const blocks = [];
 	for (const part of message?.content ?? []) {
 		if (part?.type === "thinking" && part.thinking) blocks.push({ type: "thinking", text: part.thinking });
 		else if (part?.type === "text" && part.text) blocks.push({ type: "text", text: part.text });
-		else if (part?.type === "toolCall") blocks.push({ type: "tool", callId: part.id, name: part.name, args: summarizeArgs(part.arguments) });
+		else if (part?.type === "toolCall") {
+			blocks.push({
+				type: "tool",
+				callId: part.id,
+				name: part.name,
+				args: summarizeArgs(part.arguments),
+				status: runsTools ? "running" : "error",
+				...(runsTools ? {} : { output: "The model request failed before this tool ran." }),
+			});
+		}
 	}
 	return blocks;
 }

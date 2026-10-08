@@ -26,6 +26,7 @@
 //   GET    /chat/history          { parts: [...] } the durable transcript as ordered parts
 //   POST   /chat                  { message, provider?, model?, apiKey? } -> { reply }
 //   POST   /chat/stream           { message, ... } -> SSE: part_* / message / tool_* / error / done
+//   POST   /chat/abort            stop the run in flight
 import { createServer } from "node:http";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -512,6 +513,13 @@ const server = createServer(async (req, res) => {
 			await applyChatOverrides(body);
 			const result = await ask(String(body.message ?? ""));
 			return json(res, result.error ? 500 : 200, result);
+		}
+
+		// Stop a run: a hung or retrying model request must not hold the conversation
+		// hostage. The stream endpoint settles it as an error followed by `done`.
+		if (req.method === "POST" && req.url === "/chat/abort") {
+			await root.abort(ctx);
+			return json(res, 200, { ok: true });
 		}
 
 		// The streaming variant. Text and thinking frame at most every 100 ms inside

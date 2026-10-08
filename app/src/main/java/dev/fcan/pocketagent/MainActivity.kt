@@ -74,6 +74,7 @@ fun PocketAgentApp() {
 	var parts by remember { mutableStateOf<List<Part>>(emptyList()) }
 	var localSeq by remember { mutableStateOf(0) }
 	var historyLoaded by remember { mutableStateOf(false) }
+	var stopping by remember { mutableStateOf(false) }
 	var input by remember { mutableStateOf("") }
 	var busy by remember { mutableStateOf(false) }
 
@@ -188,7 +189,15 @@ fun PocketAgentApp() {
 						model = settings.model,
 						apiKey = settings.apiKey,
 						message = text,
-						onFrame = { name, data -> parts = reduce(parts, name, data) },
+						onFrame = { name, data ->
+							// A stop is a deliberate end: drop the aborted run's own frames so it
+							// does not stack a scary notice on top of the calm "Stopped." one.
+							if (stopping) {
+								if (name == "done") stopping = false
+							} else {
+								parts = reduce(parts, name, data)
+							}
+						},
 					)
 				} catch (e: Exception) {
 					// A request that never framed still owes the user an answer.
@@ -196,7 +205,17 @@ fun PocketAgentApp() {
 				}
 			}
 			busy = false
+			stopping = false
 		}
+	}
+
+	fun stop() {
+		if (!busy || stopping) return
+		stopping = true
+		parts = stopped(parts)
+		// If the brain cannot take the abort, resume the live frames instead of
+		// silently swallowing the rest of a run that is still going.
+		scope.launch { if (runCatching { Brain.abortChat(settings.brainUrl) }.isFailure) stopping = false }
 	}
 
 	// Back closes the bubble first; with the bubble gone it exits, as tabs should.
@@ -242,6 +261,7 @@ fun PocketAgentApp() {
 								busy = busy,
 								onInput = { input = it },
 								onSend = { send() },
+								onStop = { stop() },
 								onOpenInChat = {
 									bubbleOpen = false
 									screen = Screen.Chat
@@ -266,6 +286,7 @@ fun PocketAgentApp() {
 							busy = busy,
 							onInput = { input = it },
 							onSend = { send() },
+							onStop = { stop() },
 							modifier = Modifier.fillMaxSize().background(Background),
 						)
 

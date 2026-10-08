@@ -26,9 +26,16 @@ test("messageBlocks reads thinking, text and tool calls in order", () => {
 		[
 			{ type: "thinking", text: "hmm" },
 			{ type: "text", text: "hello" },
-			{ type: "tool", callId: "c1", name: "read", args: { path: "a" } },
+			{ type: "tool", callId: "c1", name: "read", args: { path: "a" }, status: "running" },
 		],
 	);
+});
+
+test("a tool call on a message that failed is already an error, not left running", () => {
+	const blocks = messageBlocks({ stopReason: "error", content: [{ type: "toolCall", id: "c1", name: "write", arguments: { path: "x" } }] });
+	assert.equal(blocks.length, 1);
+	assert.equal(blocks[0].status, "error");
+	assert.match(blocks[0].output, /failed before this tool ran/i);
 });
 
 test("text and thinking changes become part frames under one message id", () => {

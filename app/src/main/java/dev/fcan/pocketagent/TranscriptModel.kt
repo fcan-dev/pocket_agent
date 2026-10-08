@@ -126,6 +126,10 @@ private fun partFrom(o: JSONObject): Part? = when (o.optString("kind")) {
 fun notice(parts: List<Part>, text: String, isError: Boolean = true): List<Part> =
 	parts + NoticePart("n:${parts.size}", text, isError)
 
+/** The user stopped the run: no tool is still running, and a calm note says so. */
+fun stopped(parts: List<Part>): List<Part> =
+	stopRunningTools(parts) + NoticePart("n:${parts.size}", "Stopped.", isError = false)
+
 /**
  * Apply one server frame to the transcript. Pure, so the streaming and
  * reconciliation rules are pinned by plain JVM tests: `part_start`/`part_delta`
@@ -139,8 +143,21 @@ fun reduce(parts: List<Part>, event: String, data: JSONObject): List<Part> = whe
 	"tool_start" -> applyToolStart(parts, data)
 	"tool_delta" -> applyToolDelta(parts, data)
 	"tool_end" -> applyToolEnd(parts, data)
-	"error" -> notice(parts, data.optString("detail").ifBlank { data.optString("error") }.ifBlank { "run failed" })
+	"error" -> stopRunningTools(notice(parts, data.optString("detail").ifBlank { data.optString("error") }.ifBlank { "run failed" }))
+	"done" -> stopRunningTools(parts)
 	else -> parts
+}
+
+/**
+ * A run that ended (done or error) invalidates every tool still marked running:
+ * no result is coming, so a spinner must not outlive the run.
+ */
+private fun stopRunningTools(parts: List<Part>): List<Part> = parts.map { part ->
+	if (part is ToolPart && part.status == "running") {
+		part.copy(status = "error", isError = true, output = part.output.ifBlank { "The run ended before this tool finished." })
+	} else {
+		part
+	}
 }
 
 private fun startPart(data: JSONObject): Part {
@@ -174,7 +191,17 @@ private fun applyMessage(parts: List<Part>, data: JSONObject): List<Part> {
 			"text" -> fresh += TextPart("$messageId:$i", messageId, block.optString("text"))
 			"tool" -> {
 				val callId = block.optString("callId")
-				fresh += toolPart("t:$callId", callId, block.optString("name"), messageId, block.optJSONObject("args"))
+				val status = block.optString("status", "running")
+				fresh += toolPart(
+					id = "t:$callId",
+					callId = callId,
+					name = block.optString("name"),
+					messageId = messageId,
+					args = block.optJSONObject("args"),
+					status = status,
+					output = block.optString("output"),
+					isError = status == "error",
+				)
 			}
 		}
 	}

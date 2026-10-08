@@ -22,8 +22,10 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -57,10 +59,21 @@ fun Transcript(
 	modifier: Modifier = Modifier,
 ) {
 	val listState = rememberLazyListState()
-	// Follow the newest part while it streams, but never yank a reader who has
-	// scrolled up to read something older.
-	LaunchedEffect(parts) {
-		if (parts.isNotEmpty() && !listState.canScrollForward) listState.scrollToItem(parts.lastIndex)
+	// "Following" means the newest part is on screen. A reader who scrolls up to
+	// older parts turns it off, and coming back turns it on. This is index-based
+	// on purpose: a single tall streaming answer always has more below it, so
+	// `canScrollForward` would read as "the reader scrolled up" and never follow.
+	val following by remember {
+		derivedStateOf {
+			val info = listState.layoutInfo
+			val last = info.visibleItemsInfo.lastOrNull() ?: return@derivedStateOf true
+			last.index >= info.totalItemsCount - 1
+		}
+	}
+	LaunchedEffect(parts, following) {
+		// The offset bottom-aligns the last part; offset 0 would put its top at the
+		// viewport top and hide a long streaming answer below the fold.
+		if (following && parts.isNotEmpty()) listState.scrollToItem(parts.lastIndex, Int.MAX_VALUE / 2)
 	}
 	LazyColumn(
 		state = listState,

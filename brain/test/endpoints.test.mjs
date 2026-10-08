@@ -133,6 +133,12 @@ test("GET /chat/history maps the transcript to ordered parts", async () => {
 	);
 });
 
+test("aborting an idle conversation succeeds as a no-op", async () => {
+	const { status, body } = await postJson("/chat/abort", {});
+	assert.equal(status, 200);
+	assert.equal(body.ok, true);
+});
+
 test("prompt preview shows the built-in preamble when none is set", async () => {
 	const before = await (await fetch(`${base}/config`)).json();
 	const sections = before.promptPreview;

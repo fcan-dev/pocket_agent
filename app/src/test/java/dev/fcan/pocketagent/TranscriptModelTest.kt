@@ -1,6 +1,7 @@
 package dev.fcan.pocketagent
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -127,5 +128,59 @@ class TranscriptModelTest {
 		val notice = parts.single() as NoticePart
 		assertTrue(notice.isError)
 		assertEquals("401", notice.text)
+	}
+
+	@Test
+	fun `done stops a tool that never reported its end`() {
+		var parts = reduce(
+			emptyList(),
+			"message",
+			JSONObject("""{"messageId":"m1","blocks":[{"type":"tool","callId":"c1","name":"write","args":{}}]}"""),
+		)
+		parts = reduce(parts, "done", JSONObject("{}"))
+		val tool = parts.single() as ToolPart
+		assertEquals("error", tool.status)
+		assertTrue(tool.isError)
+	}
+
+	@Test
+	fun `a tool block that arrived as an error is not left running`() {
+		val parts = reduce(
+			emptyList(),
+			"message",
+			JSONObject(
+				"""{"messageId":"m1","blocks":[{"type":"tool","callId":"c1","name":"write","args":{},"status":"error","output":"The model request failed before this tool ran."}]}""",
+			),
+		)
+		val tool = parts.single() as ToolPart
+		assertEquals("error", tool.status)
+		assertTrue(tool.isError)
+		assertEquals("The model request failed before this tool ran.", tool.output)
+	}
+
+	@Test
+	fun `an error also stops a running tool`() {
+		var parts = reduce(
+			emptyList(),
+			"message",
+			JSONObject("""{"messageId":"m1","blocks":[{"type":"tool","callId":"c1","name":"write","args":{}}]}"""),
+		)
+		parts = reduce(parts, "error", JSONObject("""{"error":"Request timed out."}"""))
+		assertEquals("error", (parts[0] as ToolPart).status)
+		assertTrue(parts[1] is NoticePart)
+	}
+
+	@Test
+	fun `stopping clears running tools and adds a calm note`() {
+		var parts = reduce(
+			emptyList(),
+			"message",
+			JSONObject("""{"messageId":"m1","blocks":[{"type":"tool","callId":"c1","name":"write","args":{}}]}"""),
+		)
+		parts = stopped(parts)
+		assertEquals("error", (parts[0] as ToolPart).status)
+		val note = parts[1] as NoticePart
+		assertEquals("Stopped.", note.text)
+		assertFalse(note.isError)
 	}
 }
