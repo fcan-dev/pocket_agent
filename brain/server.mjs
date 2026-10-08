@@ -433,6 +433,9 @@ const server = createServer(async (req, res) => {
 				systemPrompt: config.systemPrompt ?? "",
 				endpoints: config.endpoints ?? [],
 				promptPreview: promptPreview(),
+				// The canvas lane's backup remote, so the repo tab can show and edit it.
+				canvasUrl: config.canvasUrl ?? "",
+				canvasToken: config.canvasToken ?? "",
 			});
 		}
 

@@ -146,6 +146,12 @@ test("prompt preview shows the custom prompt once set", async () => {
 	assert.equal(body.promptPreview[0].text, "Be brief.");
 });
 
+test("config exposes the canvas remote for the repo tab", async () => {
+	const body = await (await fetch(`${base}/config`)).json();
+	assert.equal(typeof body.canvasUrl, "string");
+	assert.equal(typeof body.canvasToken, "string");
+});
+
 test("repo status reports the unpushed commit count", async () => {
 	await postJson("/repo/canvas/commit", { message: "first" });
 	let body = await (await fetch(`${base}/repo/canvas/status`)).json();
