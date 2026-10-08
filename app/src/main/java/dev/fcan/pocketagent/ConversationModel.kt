@@ -3,33 +3,12 @@ package dev.fcan.pocketagent
 import org.json.JSONObject
 
 /**
- * One chat line. [thinking] is the model's private reasoning: shown in a
- * collapsible block, hidden by default, exactly like the coding agent.
+ * One part of the assembled system prompt, as the settings screen shows it.
  */
-data class Msg(val from: String, val text: String, val thinking: String = "")
-
-/** True when the bubble has nothing in it yet. */
-fun Msg.isEmpty() = text.isEmpty() && thinking.isEmpty()
-
-/** One part of the assembled system prompt, as the settings screen shows it. */
 data class PromptSection(val title: String, val text: String, val locked: Boolean)
 
 /** A local LLM endpoint the user has added (OpenAI-compatible, e.g. llama.cpp). */
 data class Endpoint(val name: String, val baseUrl: String, val apiKey: String = "")
-
-/**
- * The brain's transcript, as the app renders it. A malformed payload means
- * "nothing to show" rather than an exception: history is a convenience the UI
- * loads at launch, and it must never look like a crash.
- */
-fun parseHistory(json: String): List<Msg> =
-	runCatching {
-		val arr = JSONObject(json).optJSONArray("messages") ?: return@runCatching emptyList()
-		(0 until arr.length()).map { i ->
-			val m = arr.getJSONObject(i)
-			Msg(m.optString("from"), m.optString("text"), m.optString("thinking", ""))
-		}
-	}.getOrDefault(emptyList())
 
 fun parsePromptSections(json: String): List<PromptSection> =
 	runCatching {

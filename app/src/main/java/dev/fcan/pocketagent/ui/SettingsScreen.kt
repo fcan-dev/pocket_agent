@@ -370,6 +370,12 @@ private fun AddEndpointForm(baseUrl: String, onAdd: (Endpoint) -> Unit) {
 					value = name,
 					onValueChange = { name = it },
 					label = { Text("Name") },
+					placeholder = { Text("e.g. Local Mac", color = TextFaint) },
+					// A placeholder vanishes on the first keystroke; the example has to
+					// survive it, or there is nothing to copy from while typing.
+					supportingText = if (name.isNotEmpty()) {
+						{ Text("e.g. Local Mac", color = TextFaint) }
+					} else null,
 					modifier = Modifier.fillMaxWidth(),
 					shape = ShapeScale.cardShape,
 				)
@@ -378,6 +384,9 @@ private fun AddEndpointForm(baseUrl: String, onAdd: (Endpoint) -> Unit) {
 					onValueChange = { url = it },
 					label = { Text("Base URL") },
 					placeholder = { Text("http://192.168.1.50:8080/v1", color = TextFaint) },
+					supportingText = if (url.isNotEmpty()) {
+						{ Text("Example: http://192.168.1.50:8080/v1", color = TextFaint) }
+					} else null,
 					modifier = Modifier.fillMaxWidth(),
 					shape = ShapeScale.cardShape,
 				)

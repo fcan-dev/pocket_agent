@@ -1,93 +1,145 @@
-// Flattens pi-durable agent events into the shell's chat stream.
+// Flattens pi-durable agent events into the app's transcript frames.
 //
-// The shell renders one bubble per turn. `delta` frames append as partials
-// commit (at most every 100 ms in pi-durable); when the run settles, the
-// authoritative transcript is compared with what streamed, and a single
-// `correct` frame replaces the bubble if they disagree. The comparison is
-// what makes dropped or replaced partials self-healing, so the app can append
-// deltas blindly.
+// The app renders one ordered list of parts. Streaming text and thinking become
+// `part_start`/`part_delta`; when an assistant message ends, one authoritative
+// `message` frame reconciles that message's parts, so a dropped or replaced
+// partial cannot linger. Tool execution is its own small channel keyed by
+// `callId`; tool-call argument deltas are deliberately not streamed — the row
+// is complete and accurate at `message_end` a moment later.
 //
 // Everything here is pure so it is testable without a model.
 
-const SEP = "\n\n";
+import { DIFF_LIMIT, OUTPUT_LIMIT, capText, messageText, summarizeArgs } from "./transcript.mjs";
 
 /** One SSE frame: `event:` line, one `data:` line, blank line. */
 export function sseFrame(event, data) {
 	return `event: ${event}\ndata: ${JSON.stringify(data ?? {})}\n\n`;
 }
 
-/** The visible text of an assistant message. */
-export function assistantText(message) {
-	const content = message?.content;
-	if (typeof content === "string") return content;
-	if (Array.isArray(content)) {
-		return content.map((part) => (part?.type === "text" ? part.text ?? "" : "")).join("");
-	}
-	return "";
-}
-
-/** The model's private reasoning, if the provider produced any. */
-export function assistantThinking(message) {
-	const content = message?.content;
-	if (Array.isArray(content)) {
-		return content.map((part) => (part?.type === "thinking" ? part.thinking ?? "" : "")).join("");
-	}
-	return "";
-}
-
-/** What has streamed so far, and the final entries seen. Mutated by toStreamEvents. */
+/** What the stream has assigned so far. Mutated by toStreamEvents/seedPartial. */
 export function createStreamState() {
-	return { sent: { text: "", thinking: "" }, finals: [] };
+	return { seq: 0, messageId: undefined };
+}
+
+/** The ordered blocks of an assistant message, in the shape the app renders. */
+export function messageBlocks(message) {
+	const blocks = [];
+	for (const part of message?.content ?? []) {
+		if (part?.type === "thinking" && part.thinking) blocks.push({ type: "thinking", text: part.thinking });
+		else if (part?.type === "text" && part.text) blocks.push({ type: "text", text: part.text });
+		else if (part?.type === "toolCall") blocks.push({ type: "tool", callId: part.id, name: part.name, args: summarizeArgs(part.arguments) });
+	}
+	return blocks;
+}
+
+/** The `tool_end` payload for one finish, with or without a result entry. */
+export function toolResultData(event) {
+	const result = event.entry?.model?.[0];
+	if (result === undefined) {
+		return {
+			callId: event.toolCallId,
+			name: event.toolName,
+			output: "Tool failed without a result.",
+			isError: true,
+			truncated: false,
+		};
+	}
+	const out = capText(messageText(result), OUTPUT_LIMIT);
+	const data = {
+		callId: event.toolCallId,
+		name: result.toolName ?? event.toolName,
+		output: out.text,
+		isError: Boolean(result.isError),
+		truncated: out.truncated,
+	};
+	const diff = result.details?.diff;
+	if (typeof diff === "string" && diff) {
+		const capped = capText(diff, DIFF_LIMIT);
+		data.diff = capped.text;
+		data.truncated = data.truncated || capped.truncated;
+	}
+	return data;
+}
+
+function nextMessageId(state) {
+	state.seq += 1;
+	return `m${state.seq}`;
+}
+
+/**
+ * Seed a generation that was already in flight when this stream attached (a run
+ * resumed after a crash), so its partial does not appear out of thin air. Keeps
+ * the message id that later deltas and the message's end will use.
+ */
+export function seedPartial(message, state) {
+	if (message === undefined) return [];
+	const frames = [];
+	if (state.messageId === undefined) state.messageId = nextMessageId(state);
+	const messageId = state.messageId;
+	(message.content ?? []).forEach((block, contentIndex) => {
+		const kind = block?.type === "thinking" ? "thinking" : block?.type === "text" ? "text" : undefined;
+		if (kind === undefined) return;
+		const id = `${messageId}:${contentIndex}`;
+		frames.push({ event: "part_start", data: { id, kind, messageId } });
+		const text = kind === "thinking" ? block.thinking : block.text;
+		if (text) frames.push({ event: "part_delta", data: { id, delta: text } });
+	});
+	return frames;
 }
 
 /**
  * Map one batch of pi-durable agent events to stream frames.
  *
- * `text_start`/`thinking_start` carry the block's initial content and mark a
- * new assistant message, which is separated from the previous one. Tool calls
- * and full `block`/`message` replacements are deliberately ignored here: a
- * replacement invalidates the accumulated deltas, which the authoritative
- * `correct` frame repairs at settle.
+ * `message_update` carries the in-flight assistant message; `message_end`
+ * carries its finished entry. Entries that are not assistant messages (tool
+ * results, resets) are ignored here — tool results arrive through
+ * `tool_execution_end`.
  */
 export function toStreamEvents(events, state) {
 	const frames = [];
-	const append = (kind, delta) => {
-		if (!delta) return;
-		state.sent[kind] += delta;
-		frames.push({ event: "delta", data: { kind, delta } });
+	const ensureMessage = () => {
+		if (state.messageId === undefined) state.messageId = nextMessageId(state);
+		return state.messageId;
 	};
 
 	for (const event of events) {
 		if (event.type === "message_update") {
-			for (const change of event.changes) {
-				if (change.type === "text_start") {
-					if (state.sent.text) append("text", SEP);
-					append("text", change.block?.text ?? "");
-				} else if (change.type === "thinking_start") {
-					if (state.sent.thinking) append("thinking", SEP);
-					append("thinking", change.block?.thinking ?? "");
-				} else if (change.type === "text_delta") {
-					append("text", change.delta);
-				} else if (change.type === "thinking_delta") {
-					append("thinking", change.delta);
+			for (const change of event.changes ?? []) {
+				if (change.type === "text_start" || change.type === "thinking_start") {
+					const kind = change.type === "text_start" ? "text" : "thinking";
+					const messageId = ensureMessage();
+					const id = `${messageId}:${change.contentIndex}`;
+					frames.push({ event: "part_start", data: { id, kind, messageId } });
+					const text = kind === "text" ? change.block?.text : change.block?.thinking;
+					if (text) frames.push({ event: "part_delta", data: { id, delta: text } });
+				} else if (change.type === "text_delta" || change.type === "thinking_delta") {
+					const messageId = ensureMessage();
+					frames.push({ event: "part_delta", data: { id: `${messageId}:${change.contentIndex}`, delta: change.delta } });
 				}
+				// toolcall_start/delta, block, message: repaired at message_end.
 			}
 		} else if (event.type === "message_end") {
-			state.finals.push(event.entry);
+			const message = event.entry?.model?.[0];
+			if (message?.role !== "assistant") continue;
+			const messageId = ensureMessage();
+			frames.push({ event: "message", data: { messageId, blocks: messageBlocks(message) } });
+			state.messageId = undefined;
+		} else if (event.type === "tool_execution_start") {
+			frames.push({ event: "tool_start", data: { callId: event.toolCallId, name: event.toolName, args: summarizeArgs(event.args) } });
+		} else if (event.type === "tool_execution_update") {
+			const output = event.output;
+			if (output === undefined) continue;
+			if (output.set !== undefined) {
+				frames.push({ event: "tool_delta", data: { callId: event.toolCallId, output: { set: output.set } } });
+			} else {
+				const delta = {};
+				if (output.trimStart !== undefined) delta.trimStart = output.trimStart;
+				if (output.append !== undefined) delta.append = output.append;
+				frames.push({ event: "tool_delta", data: { callId: event.toolCallId, output: delta } });
+			}
+		} else if (event.type === "tool_execution_end") {
+			frames.push({ event: "tool_end", data: toolResultData(event) });
 		}
 	}
 	return frames;
-}
-
-/** The authoritative text and thinking of the finished assistant entries. */
-export function authoritative(state) {
-	const texts = state.finals.map((e) => assistantText(e?.model?.[0]).trim()).filter(Boolean);
-	const thoughts = state.finals.map((e) => assistantThinking(e?.model?.[0]).trim()).filter(Boolean);
-	return { text: texts.join(SEP), thinking: thoughts.join(SEP) };
-}
-
-/** True when the streamed bubble and the finished transcript disagree. */
-export function needsCorrection(state) {
-	const auth = authoritative(state);
-	return auth.text !== state.sent.text || auth.thinking !== state.sent.thinking;
 }

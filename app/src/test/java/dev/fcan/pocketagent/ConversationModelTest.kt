@@ -7,28 +7,6 @@ import org.junit.Test
 class ConversationModelTest {
 
 	@Test
-	fun `history maps the brain's transcript to messages`() {
-		val json = """
-			{"messages":[
-				{"from":"you","text":"hi","thinking":""},
-				{"from":"agent","text":"Hello","thinking":"hmm"},
-				{"from":"agent","text":""}
-			]}
-		"""
-		val messages = parseHistory(json)
-		assertEquals(3, messages.size)
-		assertEquals(Msg("you", "hi"), messages[0])
-		assertEquals(Msg("agent", "Hello", "hmm"), messages[1])
-		assertEquals(Msg("agent", ""), messages[2])
-	}
-
-	@Test
-	fun `a malformed history yields no messages rather than a throw`() {
-		assertTrue(parseHistory("not json").isEmpty())
-		assertTrue(parseHistory("""{"messages":"nope"}""").isEmpty())
-	}
-
-	@Test
 	fun `prompt sections keep their lock state`() {
 		val json = """
 			{"promptPreview":[

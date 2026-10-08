@@ -5,7 +5,6 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -18,8 +17,6 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -37,7 +34,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
-import dev.fcan.pocketagent.Msg
+import dev.fcan.pocketagent.Part
 
 /**
  * The quick ask, in two pieces.
@@ -79,7 +76,7 @@ fun BubbleChip(
 
 @Composable
 fun BubbleSheet(
-	messages: List<Msg>,
+	parts: List<Part>,
 	input: String,
 	busy: Boolean,
 	onInput: (String) -> Unit,
@@ -138,7 +135,7 @@ fun BubbleSheet(
 				}
 			}
 
-			if (messages.isEmpty()) {
+			if (parts.isEmpty()) {
 				Box(modifier = Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
 					Text(
 						text = "Start conversation",
@@ -147,14 +144,7 @@ fun BubbleSheet(
 					)
 				}
 			} else {
-				LazyColumn(
-					modifier = Modifier.weight(1f).fillMaxWidth().padding(horizontal = 16.dp),
-					verticalArrangement = Arrangement.spacedBy(10.dp),
-				) {
-					itemsIndexed(messages) { index, message ->
-						MessageBubble(message, working = busy && index == messages.lastIndex)
-					}
-				}
+				Transcript(parts = parts, streaming = busy, modifier = Modifier.weight(1f))
 			}
 
 			Composer(input = input, busy = busy, onInput = onInput, onSend = onSend)

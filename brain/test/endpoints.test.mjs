@@ -122,22 +122,40 @@ test("chat round-trips through the custom endpoint", async () => {
 	assert.equal(chat.body.reply, "Hello world");
 });
 
-test("GET /chat/history maps the transcript", async () => {
+test("GET /chat/history maps the transcript to ordered parts", async () => {
 	const body = await (await fetch(`${base}/chat/history`)).json();
-	assert.deepEqual(body.messages, [
-		{ from: "you", text: "hi", thinking: "" },
-		{ from: "agent", text: "Hello world", thinking: "" },
-	]);
+	assert.deepEqual(
+		body.parts.map(({ id, messageId, ...rest }) => rest),
+		[
+			{ kind: "you", text: "hi" },
+			{ kind: "text", text: "Hello world" },
+		],
+	);
 });
 
 test("prompt preview shows the built-in preamble when none is set", async () => {
 	const before = await (await fetch(`${base}/config`)).json();
 	const sections = before.promptPreview;
-	assert.equal(sections.length, 3);
+	assert.deepEqual(
+		sections.map((s) => s.title),
+		["preamble", "paths", "how to work here", "working directory"],
+	);
 	assert.equal(sections[0].locked, false);
 	assert.match(sections[0].text, /Pocket Agent/);
 	assert.equal(sections[1].locked, true);
 	assert.equal(sections[2].locked, true);
+	assert.equal(sections[3].locked, true);
+});
+
+test("prompt preview teaches how to work on this app", async () => {
+	const body = await (await fetch(`${base}/config`)).json();
+	const how = body.promptPreview.find((s) => s.title === "how to work here");
+	assert.ok(how, `no how-to-work section in ${JSON.stringify(body.promptPreview.map((s) => s.title))}`);
+	assert.equal(how.locked, true, "the how-to-work section must not be editable away");
+	assert.match(how.text, /working copy/i);
+	assert.match(how.text, /never re-clone|start (the task )?over/i);
+	assert.match(how.text, /canvas/i);
+	assert.match(how.text, /commit/i);
 });
 
 test("prompt preview shows the custom prompt once set", async () => {

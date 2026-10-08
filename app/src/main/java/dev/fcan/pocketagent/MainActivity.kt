@@ -71,7 +71,8 @@ fun PocketAgentApp() {
 	var bubbleOpen by remember { mutableStateOf(false) }
 
 	// The conversation.
-	var messages by remember { mutableStateOf<List<Msg>>(emptyList()) }
+	var parts by remember { mutableStateOf<List<Part>>(emptyList()) }
+	var localSeq by remember { mutableStateOf(0) }
 	var historyLoaded by remember { mutableStateOf(false) }
 	var input by remember { mutableStateOf("") }
 	var busy by remember { mutableStateOf(false) }
@@ -137,8 +138,8 @@ fun PocketAgentApp() {
 	// a local endpoint (no key required) before the user has ever opened Settings.
 	LaunchedEffect(health, historyLoaded) {
 		if (health != null && !historyLoaded) {
-			if (messages.isEmpty()) {
-				messages = runCatching { Brain.chatHistory(settings.brainUrl) }.getOrDefault(emptyList())
+			if (parts.isEmpty()) {
+				parts = runCatching { Brain.chatHistory(settings.brainUrl) }.getOrDefault(emptyList())
 			}
 			if (configJson == null) {
 				configJson = runCatching { Brain.fetchConfig(settings.brainUrl) }.getOrNull()
@@ -171,18 +172,14 @@ fun PocketAgentApp() {
 		val text = input.trim()
 		if (text.isEmpty() || busy) return
 		input = ""
-		messages = messages + Msg("you", text) + Msg("agent", "", "")
+		localSeq += 1
+		parts = parts + YouPart("u:local:$localSeq", text)
 		busy = true
-		// The reply streams into that trailing bubble as it is produced.
-		val index = messages.size - 1
-		fun patch(transform: (Msg) -> Msg) {
-			if (index < messages.size) messages = messages.mapIndexed { i, m -> if (i == index) transform(m) else m }
-		}
 		scope.launch {
 			// Local endpoints need no key; built-in providers do.
 			val isLocal = settings.provider in parseEndpoints(configJson ?: "").map { slug(it.name) }
 			if (settings.apiKey.isBlank() && !isLocal) {
-				patch { if (it.isEmpty()) it.copy(text = "Add your API key in Settings first.") else it }
+				parts = notice(parts, "Add your API key in Settings first.")
 			} else {
 				try {
 					Brain.chatStream(
@@ -191,19 +188,11 @@ fun PocketAgentApp() {
 						model = settings.model,
 						apiKey = settings.apiKey,
 						message = text,
-						onDelta = { kind, delta ->
-							patch { m ->
-								if (kind == "thinking") m.copy(thinking = m.thinking + delta) else m.copy(text = m.text + delta)
-							}
-						},
-						onCorrect = { reply, thinking ->
-							patch { m -> m.copy(text = reply, thinking = thinking) }
-						},
+						onFrame = { name, data -> parts = reduce(parts, name, data) },
 					)
 				} catch (e: Exception) {
-					// An error that replaces nothing keeps whatever streamed; one that
-					// replaces nothing at all becomes the bubble's text.
-					patch { m -> if (m.isEmpty()) m.copy(text = e.message ?: e.toString()) else m }
+					// A request that never framed still owes the user an answer.
+					parts = notice(parts, e.message ?: e.toString())
 				}
 			}
 			busy = false
@@ -248,7 +237,7 @@ fun PocketAgentApp() {
 					Screen.Canvas -> {
 						if (bubbleOpen) {
 							BubbleSheet(
-								messages = messages,
+								parts = parts,
 								input = input,
 								busy = busy,
 								onInput = { input = it },
@@ -272,7 +261,7 @@ fun PocketAgentApp() {
 
 					Screen.Chat ->
 						ChatScreen(
-							messages = messages,
+							parts = parts,
 							input = input,
 							busy = busy,
 							onInput = { input = it },

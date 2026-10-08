@@ -39,11 +39,39 @@ export async function fetchModels(baseUrl, timeoutMs = 8000) {
 }
 
 /**
- * A minimal chat model record for a server-reported id. Local models are free,
- * and the context window is a default: the server enforces its own limit, and a
- * wrong default only costs a context warning, not a broken request.
+ * The real context window a llama.cpp server has loaded, from its `/props`
+ * endpoint. It lives at the server root while the OpenAI API lives under
+ * `/v1`, so the base URL the user typed is not where it is. Returns undefined
+ * when the server is not llama.cpp or does not answer — the caller keeps the
+ * default rather than failing the endpoint.
  */
-function modelFor(slug, baseUrl, id) {
+export async function fetchContextWindow(baseUrl, timeoutMs = 8000) {
+	const root = String(baseUrl).trimEnd("/").replace(/\/v1$/, "");
+	const controller = new AbortController();
+	const timer = setTimeout(() => controller.abort(), timeoutMs);
+	try {
+		const res = await fetch(`${root}/props`, { signal: controller.signal });
+		if (!res.ok) return undefined;
+		const body = await res.json();
+		const n = body?.default_generation_settings?.n_ctx ?? body?.n_ctx;
+		return Number.isFinite(n) && n > 0 ? n : undefined;
+	} catch {
+		return undefined;
+	} finally {
+		clearTimeout(timer);
+	}
+}
+
+/**
+ * A minimal chat model record for a server-reported id. Local models are free;
+ * the context window is the server's own when we could read it, a default
+ * otherwise. The output cap is the room that window leaves for an answer: a
+ * flat 4096 makes pi-durable see stopReason "length" and end the run mid-task,
+ * so a long edit cannot finish in one turn. pi-ai still clamps the cap to what
+ * fits the actual prompt.
+ */
+function modelFor(slug, baseUrl, id, contextWindow) {
+	const window = Number.isFinite(contextWindow) && contextWindow > 0 ? contextWindow : 32768;
 	return {
 		id,
 		name: id,
@@ -53,8 +81,8 @@ function modelFor(slug, baseUrl, id) {
 		input: ["text"],
 		cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
 		reasoning: false,
-		contextWindow: 32768,
-		maxTokens: 4096,
+		contextWindow: window,
+		maxTokens: Math.max(1024, window - 4096),
 	};
 }
 
@@ -82,7 +110,7 @@ export function registerCustomEndpoints(models, endpoints) {
 				name,
 				baseUrl,
 				api: openAICompletionsApi(),
-				models: (endpoint?.models ?? []).map((id) => modelFor(slug, baseUrl, id)),
+				models: (endpoint?.models ?? []).map((id) => modelFor(slug, baseUrl, id, endpoint?.contextWindow)),
 				// A local server needs no key; the placeholder still gives the
 				// request an Authorization header in the shape some servers expect.
 				auth: {

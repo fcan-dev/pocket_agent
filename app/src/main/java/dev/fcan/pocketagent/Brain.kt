@@ -99,11 +99,11 @@ object Brain {
 	}
 
 	/**
-	 * One streaming chat turn. [onDelta] appends text or thinking as it is produced;
-	 * [onCorrect] replaces the whole bubble if the brain's authoritative transcript
-	 * disagrees with what streamed. Throws when the run fails.
+	 * One streaming chat turn. Each server frame is handed to [onFrame] untouched
+	 * (part_start / part_delta / message / tool_* / error / done); the transcript
+	 * reducer decides what it means. Throws when the request itself fails.
 	 *
-	 * The callbacks run on the IO dispatcher, so callers must touch only
+	 * The callback runs on the IO dispatcher, so callers must touch only
 	 * thread-safe state (Compose snapshot state is).
 	 */
 	suspend fun chatStream(
@@ -112,8 +112,7 @@ object Brain {
 		model: String,
 		apiKey: String,
 		message: String,
-		onDelta: (kind: String, delta: String) -> Unit,
-		onCorrect: (text: String, thinking: String) -> Unit,
+		onFrame: (name: String, data: JSONObject) -> Unit,
 	) = withContext(Dispatchers.IO) {
 		val body = JSONObject()
 			.put("message", message)
@@ -121,7 +120,6 @@ object Brain {
 			.put("model", model)
 			.put("apiKey", apiKey)
 		val conn = open("${baseUrl.trimEnd('/')}/chat/stream", "POST", 600_000)
-		var failure: String? = null
 		try {
 			conn.doOutput = true
 			conn.outputStream.use { it.write(body.toString().toByteArray()) }
@@ -130,23 +128,11 @@ object Brain {
 			val reader = conn.inputStream.bufferedReader()
 			while (true) {
 				val line = reader.readLine() ?: break
-				parser.feed(line)?.let { event ->
-					val data = event.data
-					when (event.name) {
-						"delta" -> onDelta(data.optString("kind"), data.optString("delta"))
-						"correct" -> onCorrect(data.optString("text"), data.optString("thinking"))
-						"error" ->
-							failure = data
-								.optString("detail")
-								.ifBlank { data.optString("error") }
-								.ifBlank { "chat failed" }
-					}
-				}
+				parser.feed(line)?.let { event -> onFrame(event.name, event.data) }
 			}
 		} finally {
 			conn.disconnect()
 		}
-		failure?.let { throw Exception(it) }
 	}
 
 	/**
@@ -208,9 +194,9 @@ object Brain {
 		)
 	}
 
-	/** The committed transcript, for the Chat screen at launch. */
-	suspend fun chatHistory(baseUrl: String): List<Msg> =
-		parseHistory(call(baseUrl, "/chat/history", "GET", null, 10_000))
+	/** The durable transcript as ordered parts, for the Chat screen at launch. */
+	suspend fun chatHistory(baseUrl: String): List<Part> =
+		parseParts(call(baseUrl, "/chat/history", "GET", null, 10_000))
 
 	/** Model ids a provider offers; null when the brain does not answer. */
 	suspend fun models(baseUrl: String, provider: String): List<String>? {

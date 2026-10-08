@@ -1,19 +1,12 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import {
-	assistantText,
-	assistantThinking,
-	authoritative,
-	createStreamState,
-	needsCorrection,
-	sseFrame,
-	toStreamEvents,
-} from "../stream.mjs";
+import { createStreamState, messageBlocks, seedPartial, sseFrame, toStreamEvents } from "../stream.mjs";
 
-const entry = (text, thinking) => {
+const entry = (text, thinking, tools = []) => {
 	const content = [];
 	if (thinking) content.push({ type: "thinking", thinking });
 	if (text) content.push({ type: "text", text });
+	for (const tool of tools) content.push({ type: "toolCall", id: tool.id, name: tool.name, arguments: tool.arguments ?? {} });
 	return { kind: "pi.assistant", model: [{ role: "assistant", content }] };
 };
 
@@ -21,30 +14,29 @@ test("sseFrame emits one event line, one data line, one blank line", () => {
 	assert.equal(sseFrame("delta", { kind: "text", delta: "hi" }), 'event: delta\ndata: {"kind":"text","delta":"hi"}\n\n');
 });
 
-test("assistantText reads string and part content", () => {
-	assert.equal(assistantText({ content: "plain" }), "plain");
-	assert.equal(
-		assistantText({ content: [{ type: "thinking", thinking: "hmm" }, { type: "text", text: "hello" }, { type: "toolCall", input: {} }] }),
-		"hello",
+test("messageBlocks reads thinking, text and tool calls in order", () => {
+	assert.deepEqual(
+		messageBlocks({
+			content: [
+				{ type: "thinking", thinking: "hmm" },
+				{ type: "text", text: "hello" },
+				{ type: "toolCall", id: "c1", name: "read", arguments: { path: "a" } },
+			],
+		}),
+		[
+			{ type: "thinking", text: "hmm" },
+			{ type: "text", text: "hello" },
+			{ type: "tool", callId: "c1", name: "read", args: { path: "a" } },
+		],
 	);
-	assert.equal(assistantText(undefined), "");
 });
 
-test("assistantThinking reads only thinking parts", () => {
-	assert.equal(
-		assistantThinking({ content: [{ type: "thinking", thinking: "hmm" }, { type: "text", text: "hello" }] }),
-		"hmm",
-	);
-	assert.equal(assistantThinking({ content: "plain" }), "");
-});
-
-test("text and thinking deltas become delta frames and accumulate", () => {
+test("text and thinking changes become part frames under one message id", () => {
 	const state = createStreamState();
 	const frames = toStreamEvents(
 		[
 			{
 				type: "message_update",
-				usage: {},
 				changes: [
 					{ type: "thinking_start", contentIndex: 0, block: { type: "thinking", thinking: "" } },
 					{ type: "thinking_delta", contentIndex: 0, delta: "let me " },
@@ -57,98 +49,110 @@ test("text and thinking deltas become delta frames and accumulate", () => {
 		state,
 	);
 	assert.deepEqual(frames, [
-		{ event: "delta", data: { kind: "thinking", delta: "let me " } },
-		{ event: "delta", data: { kind: "text", delta: "hi" } },
-		{ event: "delta", data: { kind: "text", delta: " there" } },
+		{ event: "part_start", data: { id: "m1:0", kind: "thinking", messageId: "m1" } },
+		{ event: "part_delta", data: { id: "m1:0", delta: "let me " } },
+		{ event: "part_start", data: { id: "m1:1", kind: "text", messageId: "m1" } },
+		{ event: "part_delta", data: { id: "m1:1", delta: "hi" } },
+		{ event: "part_delta", data: { id: "m1:1", delta: " there" } },
 	]);
-	assert.equal(state.sent.text, "hi there");
-	assert.equal(state.sent.thinking, "let me ");
 });
 
-test("a tool-call delta is not streamed to the shell", () => {
+test("a tool-call delta is not streamed to the app", () => {
 	const state = createStreamState();
 	const frames = toStreamEvents(
-		[{ type: "message_update", usage: {}, changes: [{ type: "toolcall_delta", contentIndex: 2, path: ["input", "cmd"], delta: "ls" }] }],
+		[{ type: "message_update", changes: [{ type: "toolcall_delta", contentIndex: 2, path: ["input", "cmd"], delta: "ls" }] }],
 		state,
 	);
 	assert.deepEqual(frames, []);
 });
 
-test("a start event carrying initial content streams it", () => {
+test("a text_start carrying initial content streams it", () => {
 	const state = createStreamState();
 	const frames = toStreamEvents(
-		[{ type: "message_update", usage: {}, changes: [{ type: "text_start", contentIndex: 0, block: { type: "text", text: "seed" } }] }],
+		[{ type: "message_update", changes: [{ type: "text_start", contentIndex: 0, block: { type: "text", text: "seed" } }] }],
 		state,
 	);
-	assert.deepEqual(frames, [{ event: "delta", data: { kind: "text", delta: "seed" } }]);
+	assert.deepEqual(frames, [
+		{ event: "part_start", data: { id: "m1:0", kind: "text", messageId: "m1" } },
+		{ event: "part_delta", data: { id: "m1:0", delta: "seed" } },
+	]);
 });
 
-test("consecutive assistant messages are separated in the streamed text", () => {
+test("message_end reconciles the open message and starts a new one next time", () => {
 	const state = createStreamState();
-	toStreamEvents(
-		[{ type: "message_update", usage: {}, changes: [{ type: "text_delta", contentIndex: 0, delta: "first" }] }],
+	toStreamEvents([{ type: "message_update", changes: [{ type: "text_delta", contentIndex: 0, delta: "partial" }] }], state);
+	const first = toStreamEvents([{ type: "message_end", entry: entry("the real answer", "thoughts") }], state);
+	assert.deepEqual(first, [
+		{
+			event: "message",
+			data: {
+				messageId: "m1",
+				blocks: [
+					{ type: "thinking", text: "thoughts" },
+					{ type: "text", text: "the real answer" },
+				],
+			},
+		},
+	]);
+
+	const second = toStreamEvents([{ type: "message_end", entry: entry("second", undefined) }], state);
+	assert.equal(second[0].data.messageId, "m2");
+});
+
+test("a message_end for a tool result is not a message frame", () => {
+	const state = createStreamState();
+	const frames = toStreamEvents(
+		[{ type: "message_end", entry: { kind: "pi.tool-result", model: [{ role: "toolResult", toolCallId: "c" }] } }],
 		state,
 	);
+	assert.deepEqual(frames, []);
+});
+
+test("tool execution becomes tool_start, tool_delta and tool_end frames", () => {
+	const state = createStreamState();
 	const frames = toStreamEvents(
 		[
+			{ type: "tool_execution_start", toolCallId: "c1", toolName: "bash", args: { command: "npm test" } },
+			{ type: "tool_execution_update", toolCallId: "c1", toolName: "bash", output: { append: "ok\n" } },
+			{ type: "tool_execution_update", toolCallId: "c1", toolName: "bash", output: { trimStart: 2, append: "1\n" } },
 			{
-				type: "message_update",
-				usage: {},
-				changes: [
-					{ type: "text_start", contentIndex: 0, block: { type: "text", text: "" } },
-					{ type: "text_delta", contentIndex: 0, delta: "second" },
-				],
+				type: "tool_execution_end",
+				toolCallId: "c1",
+				toolName: "bash",
+				entry: {
+					kind: "pi.tool-result",
+					model: [{ role: "toolResult", toolCallId: "c1", toolName: "bash", content: [{ type: "text", text: "ok" }], isError: false }],
+				},
 			},
 		],
 		state,
 	);
-	assert.deepEqual(frames[0], { event: "delta", data: { kind: "text", delta: "\n\n" } });
-	assert.equal(state.sent.text, "first\n\nsecond");
+	assert.deepEqual(frames, [
+		{ event: "tool_start", data: { callId: "c1", name: "bash", args: { command: "npm test" } } },
+		{ event: "tool_delta", data: { callId: "c1", output: { append: "ok\n" } } },
+		{ event: "tool_delta", data: { callId: "c1", output: { trimStart: 2, append: "1\n" } } },
+		{ event: "tool_end", data: { callId: "c1", name: "bash", output: "ok", isError: false, truncated: false } },
+	]);
 });
 
-test("no correction when the transcript matches what streamed", () => {
+test("a tool that ended without a result is an error frame", () => {
 	const state = createStreamState();
-	toStreamEvents(
-		[
-			{ type: "message_update", usage: {}, changes: [{ type: "text_delta", contentIndex: 0, delta: "hello" }] },
-			{ type: "message_end", entry: entry("hello", undefined) },
-		],
-		state,
-	);
-	assert.equal(needsCorrection(state), false);
+	const frames = toStreamEvents([{ type: "tool_execution_end", toolCallId: "c2", toolName: "read" }], state);
+	assert.deepEqual(frames, [
+		{ event: "tool_end", data: { callId: "c2", name: "read", output: "Tool failed without a result.", isError: true, truncated: false } },
+	]);
 });
 
-test("correction fires when the final message replaced the partial", () => {
+test("seedPartial emits the in-flight blocks under one message id", () => {
 	const state = createStreamState();
-	toStreamEvents(
-		[
-			{ type: "message_update", usage: {}, changes: [{ type: "text_delta", contentIndex: 0, delta: "partial" }] },
-			{ type: "message_end", entry: entry("the real answer", "thoughts") },
-		],
-		state,
-	);
-	assert.equal(needsCorrection(state), true);
-	assert.deepEqual(authoritative(state), { text: "the real answer", thinking: "thoughts" });
-});
-
-test("a tool-only turn in between does not leave a stray separator in the transcript", () => {
-	const state = createStreamState();
-	toStreamEvents(
-		[
-			{ type: "message_update", usage: {}, changes: [{ type: "text_delta", contentIndex: 0, delta: "checking" }] },
-			{ type: "message_end", entry: entry("checking", undefined) },
-			{ type: "message_end", entry: entry(undefined, undefined) }, // tool round, no text
-			{
-				type: "message_update",
-				usage: {},
-				changes: [
-					{ type: "text_start", contentIndex: 0, block: { type: "text", text: "" } },
-					{ type: "text_delta", contentIndex: 0, delta: "done" },
-				],
-			},
-			{ type: "message_end", entry: entry("done", undefined) },
-		],
-		state,
-	);
-	assert.deepEqual(authoritative(state), { text: "checking\n\ndone", thinking: "" });
+	const frames = seedPartial({ content: [{ type: "thinking", thinking: "hm" }, { type: "text", text: "half" }] }, state);
+	assert.deepEqual(frames, [
+		{ event: "part_start", data: { id: "m1:0", kind: "thinking", messageId: "m1" } },
+		{ event: "part_delta", data: { id: "m1:0", delta: "hm" } },
+		{ event: "part_start", data: { id: "m1:1", kind: "text", messageId: "m1" } },
+		{ event: "part_delta", data: { id: "m1:1", delta: "half" } },
+	]);
+	// the resumed message keeps its id when its deltas and end arrive
+	const more = toStreamEvents([{ type: "message_update", changes: [{ type: "text_delta", contentIndex: 1, delta: "!" }] }], state);
+	assert.deepEqual(more, [{ event: "part_delta", data: { id: "m1:1", delta: "!" } }]);
 });

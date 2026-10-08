@@ -23,9 +23,9 @@
 //   GET    /models?provider=…     { models: [...] } catalog ids, or a probe for custom endpoints
 //   POST   /endpoints/probe       { baseUrl } -> { models: [...] } (502 when unreachable)
 //   POST   /config                { provider, model, apiKey, repoUrl, endpoints, systemPrompt, ... }
-//   GET    /chat/history          { messages: [{ from, text, thinking }] } the committed transcript
+//   GET    /chat/history          { parts: [...] } the durable transcript as ordered parts
 //   POST   /chat                  { message, provider?, model?, apiKey? } -> { reply }
-//   POST   /chat/stream           { message, ... } -> SSE: delta / correct / error / done
+//   POST   /chat/stream           { message, ... } -> SSE: part_* / message / tool_* / error / done
 import { createServer } from "node:http";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -34,7 +34,7 @@ import { ensureCanvasSeeded, readCanvasManifest, serveCanvasRequest } from "./ca
 import { createWidgetStore } from "./kv.mjs";
 import { ensureCanvasRepo, resolveTarget } from "./repos.mjs";
 import { createSseHub, createWatcher } from "./reload.mjs";
-import { fetchModels, registerCustomEndpoints, slugify } from "./providers.mjs";
+import { fetchContextWindow, fetchModels, registerCustomEndpoints, slugify } from "./providers.mjs";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { createModels } from "@earendil-works/pi-ai/models";
 import { anthropicProvider } from "@earendil-works/pi-ai/providers/anthropic";
@@ -49,15 +49,8 @@ import { openrouterProvider } from "@earendil-works/pi-ai/providers/openrouter";
 import { togetherProvider } from "@earendil-works/pi-ai/providers/together";
 import { xaiProvider } from "@earendil-works/pi-ai/providers/xai";
 import { createRegistry, defineExtension, Harness, section, watchEvents } from "@earendil-works/pi-durable";
-import {
-	assistantText,
-	assistantThinking,
-	authoritative,
-	createStreamState,
-	needsCorrection,
-	sseFrame,
-	toStreamEvents,
-} from "./stream.mjs";
+import { createStreamState, seedPartial, sseFrame, toStreamEvents } from "./stream.mjs";
+import { toParts } from "./transcript.mjs";
 import { NodeExecutionEnv } from "@earendil-works/pi-durable/env/node";
 import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node";
 import { CodingTools } from "@earendil-works/pi-durable/tools";
@@ -162,12 +155,19 @@ for (const factory of FACTORIES) models.setProvider(factory());
 // Custom (local) endpoints: config holds what the user entered; the model lists are
 // probed and kept in memory only, since they are a property of the server, not of us.
 const customModels = new Map();
+// The context window each endpoint reported at /props, kept in memory like the
+// model list: a property of the running server, not of the user's config.
+const customWindows = new Map();
 const customSlugs = () => (config.endpoints ?? []).map((e) => slugify(e?.name));
 
 function syncCustomEndpoints() {
 	registerCustomEndpoints(
 		models,
-		(config.endpoints ?? []).map((e) => ({ ...e, models: customModels.get(slugify(e?.name)) ?? [] })),
+		(config.endpoints ?? []).map((e) => ({
+			...e,
+			models: customModels.get(slugify(e?.name)) ?? [],
+			contextWindow: customWindows.get(slugify(e?.name)),
+		})),
 	);
 }
 
@@ -175,10 +175,12 @@ async function probeEndpoint(endpoint) {
 	const slug = slugify(endpoint?.name);
 	try {
 		customModels.set(slug, await fetchModels(endpoint.baseUrl));
-		syncCustomEndpoints();
 	} catch {
 		// Unreachable now: the list stays empty and the app can probe on demand.
 	}
+	// llama.cpp reports the loaded context at /props; other servers do not.
+	customWindows.set(slug, await fetchContextWindow(endpoint.baseUrl));
+	syncCustomEndpoints();
 }
 
 syncCustomEndpoints();
@@ -193,6 +195,23 @@ const pathsSectionText =
 		`implementation. The canvas lives at ${CANVAS_DIR}: everything listed in its canvas.json is ` +
 		`what the user sees on screen. Write there to add something the user can see immediately.`;
 
+// How to behave on a device that cannot build itself. The agent gets a fresh
+// model session every turn, so without this it re-derives the app from scratch;
+// the section is locked because these are facts about the device, not user
+// writing, and losing them is exactly the failure this prevents.
+const howToWorkSectionText =
+	() =>
+		`Work from the existing working copy; it persists between sessions. Read the files you are ` +
+		`about to change and build on what is already there — never re-clone the repo, discard the ` +
+		`tree, or start the task over from scratch. ` +
+		`There are two speeds of change. The canvas under ${CANVAS_DIR} is live: write there and the ` +
+		`user sees it immediately. The Kotlin app and the brain's JavaScript are not: your edit only ` +
+		`takes effect after the user commits and pushes, CI builds an APK, and the user installs it, ` +
+		`so never present a build-required change as already live. ` +
+		`Your tools are read, write, edit and bash. The shell is Android's /system/bin/sh, which has ` +
+		`no bash, git or npm; commits and pushes happen in the app's Git screen. The user reviews ` +
+		`every change and decides what is committed and pushed.`;
+
 // What the agent is, and where it works. The preamble is the user's to rewrite; the
 // paths are facts about this device and are not.
 const PocketAgent = defineExtension({
@@ -200,6 +219,7 @@ const PocketAgent = defineExtension({
 	sections: [
 		section("preamble", () => config.systemPrompt?.trim() || DEFAULT_PREAMBLE, { tag: false }),
 		section("paths", pathsSectionText, { tag: false }),
+		section("how-to-work", howToWorkSectionText, { tag: false }),
 		section("cwd", (input) => input.env?.cwd),
 	],
 });
@@ -208,6 +228,7 @@ const PocketAgent = defineExtension({
 const promptPreview = () => [
 	{ title: "preamble", text: config.systemPrompt?.trim() || DEFAULT_PREAMBLE, locked: false },
 	{ title: "paths", text: pathsSectionText(), locked: true },
+	{ title: "how to work here", text: howToWorkSectionText(), locked: true },
 	{ title: "working directory", text: WORKSPACE, locked: true },
 ];
 
@@ -416,6 +437,7 @@ const server = createServer(async (req, res) => {
 					try {
 						ids = await fetchModels(endpoint.baseUrl);
 						customModels.set(provider, ids);
+						customWindows.set(provider, await fetchContextWindow(endpoint.baseUrl));
 						syncCustomEndpoints();
 					} catch (error) {
 						return json(res, 502, { error: error instanceof Error ? error.message : String(error) });
@@ -478,19 +500,11 @@ const server = createServer(async (req, res) => {
 			}
 		}
 
-		// The transcript the app renders: the committed entries, oldest first.
-		// Tool chatter and bookkeeping kinds are not surfaced.
+		// The transcript the app renders: the durable entries folded into ordered
+		// parts, tool calls paired with their results.
 		if (req.method === "GET" && req.url === "/chat/history") {
-			const page = await root.entries({}, 500, undefined, ctx);
-			const messages = [...page.items]
-				.reverse()
-				.filter((entry) => entry.kind === "pi.user" || entry.kind === "pi.assistant")
-				.map((entry) =>
-					entry.kind === "pi.user"
-						? { from: "you", text: entryText(entry), thinking: "" }
-						: { from: "agent", text: assistantText(entry.model?.[0]), thinking: assistantThinking(entry.model?.[0]) },
-				);
-			return json(res, 200, { messages });
+			const view = await root.context(ctx);
+			return json(res, 200, { parts: toParts(view.entries, view.contributions) });
 		}
 
 		if (req.method === "POST" && req.url === "/chat") {
@@ -500,9 +514,9 @@ const server = createServer(async (req, res) => {
 			return json(res, result.error ? 500 : 200, result);
 		}
 
-		// The streaming variant. Deltas commit at most every 100 ms inside pi-durable,
-		// so the bubble fills in as the run proceeds; a `correct` frame settles it
-		// against the authoritative transcript, and `done` closes the stream.
+		// The streaming variant. Text and thinking frame at most every 100 ms inside
+		// pi-durable, so parts fill in as the run proceeds; each assistant message is
+		// reconciled by a `message` frame, tools stream separately, and `done` closes.
 		if (req.method === "POST" && req.url === "/chat/stream") {
 			const body = JSON.parse((await readBody(req)) || "{}");
 			await applyChatOverrides(body);
@@ -521,19 +535,7 @@ const server = createServer(async (req, res) => {
 			const stream = await watchEvents(harness, root.id, ctx);
 			// A generation already in flight when we attached (a run resumed after a
 			// crash) is seeded so its partial does not appear out of thin air.
-			const partial = stream.snapshot.generation?.message;
-			if (partial) {
-				const text = assistantText(partial);
-				const thinking = assistantThinking(partial);
-				if (text) {
-					state.sent.text = text;
-					send("delta", { kind: "text", delta: text });
-				}
-				if (thinking) {
-					state.sent.thinking = thinking;
-					send("delta", { kind: "thinking", delta: thinking });
-				}
-			}
+			for (const frame of seedPartial(stream.snapshot.generation?.message, state)) send(frame.event, frame.data);
 			stream.start(async (events) => {
 				try {
 					for (const frame of toStreamEvents(events, state)) send(frame.event, frame.data);
@@ -550,8 +552,6 @@ const server = createServer(async (req, res) => {
 			}
 			if (settled.status !== "done") {
 				send("error", { error: `run ${settled.status}`, reason: settled.reason ?? null, detail: settled.detail ?? null });
-			} else if (needsCorrection(state)) {
-				send("correct", authoritative(state));
 			}
 			send("done", {});
 			await stream.stop();
