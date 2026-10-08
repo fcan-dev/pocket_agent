@@ -33,12 +33,34 @@ class CanvasUrlTest {
 	}
 
 	@Test
-	fun `a remote subresource is refused, since navigation is not the only way out`() {
-		// The WebView blocks these in shouldInterceptRequest, not only on navigation.
-		// Without that a page could still pull a remote font, script or tracking pixel.
-		assertFalse(isAllowedCanvasNavigation("https://fonts.googleapis.com/css?family=Geist"))
-		assertFalse(isAllowedCanvasNavigation("https://evil.example/pixel.gif"))
-		assertTrue(isAllowedCanvasNavigation("http://127.0.0.1:8787/canvas/items/clock/app.js"))
+	fun `allows external https resources`() {
+		// Canvas items may pull images, scripts, fonts and fetch from the web; an
+		// ordinary page should not be walled off from the internet.
+		assertTrue(isAllowedCanvasResource("https://fonts.googleapis.com/css?family=Geist"))
+		assertTrue(isAllowedCanvasResource("https://api.open-meteo.com/v1/forecast?latitude=1"))
+		assertTrue(isAllowedCanvasResource("https://example.com/radar.png"))
+	}
+
+	@Test
+	fun `still allows loopback resources over http`() {
+		assertTrue(isAllowedCanvasResource("http://127.0.0.1:8787/canvas/items/clock/app.js"))
+		assertTrue(isAllowedCanvasResource("http://localhost:8787/canvas/reload.js"))
+	}
+
+	@Test
+	fun `refuses plain http to the outside`() {
+		assertFalse(isAllowedCanvasResource("http://example.com/x.png"))
+		assertFalse(isAllowedCanvasResource("http://192.168.1.5:8080/data.json"))
+		assertFalse(isAllowedCanvasResource("http://127.0.0.1.evil.com/x.png"))
+	}
+
+	@Test
+	fun `refuses schemes that are not http or https`() {
+		assertFalse(isAllowedCanvasResource("file:///etc/passwd"))
+		assertFalse(isAllowedCanvasResource("javascript:alert(1)"))
+		assertFalse(isAllowedCanvasResource("data:text/html,<b>x</b>"))
+		assertFalse(isAllowedCanvasResource("ftp://example.com/x"))
+		assertFalse(isAllowedCanvasResource(""))
 	}
 
 	@Test

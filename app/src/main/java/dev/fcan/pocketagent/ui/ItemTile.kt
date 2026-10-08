@@ -29,6 +29,7 @@ import java.io.ByteArrayInputStream
 import dev.fcan.pocketagent.CanvasItem
 import dev.fcan.pocketagent.canvasItemUrl
 import dev.fcan.pocketagent.isAllowedCanvasNavigation
+import dev.fcan.pocketagent.isAllowedCanvasResource
 import dev.fcan.pocketagent.isKnownKind
 
 /**
@@ -101,8 +102,10 @@ private fun PendingKind(kind: String) {
 /**
  * The web body of an item.
  *
- * Loopback-only, no file access, no JavaScript bridge. A model writes what this loads,
- * so the WebView is a boundary rather than a convenience.
+ * Loopback navigation, external HTTPS resources, no file access, no JavaScript
+ * bridge. A model writes what this loads, so the WebView is a boundary rather than
+ * a convenience: the canvas cannot navigate off the brain, but a page may still
+ * load the web's images, scripts, fonts and fetch calls from it.
  *
  * [reloadToken] rises whenever this item's own file changed (or on a manual
  * refresh); the page reloads exactly then. It is not reloaded on recomposition
@@ -129,16 +132,21 @@ fun WebItemView(url: String, reloadToken: Int = 0, modifier: Modifier = Modifier
 				settings.setSupportZoom(false)
 				webViewClient = object : WebViewClient() {
 					override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean =
-						!isAllowedCanvasNavigation(request.url.toString())
+						if (request.isForMainFrame) {
+							!isAllowedCanvasNavigation(request.url.toString())
+						} else {
+							// A sub-frame is a resource, not the canvas itself.
+							!isAllowedCanvasResource(request.url.toString())
+						}
 
-					// Guarding navigation alone is not enough: a page can still pull in a remote
-					// image, script or font, which would send the user's activity to the internet
-					// on the canvas's behalf. Subresources are held to the same loopback rule.
+					// Subresources are held to the resource rule, not the navigation one:
+					// external HTTPS passes through, while file/content and plain http to
+					// the outside are answered with an empty body.
 					override fun shouldInterceptRequest(
 						view: WebView,
 						request: WebResourceRequest,
 					): WebResourceResponse? =
-						if (isAllowedCanvasNavigation(request.url.toString())) {
+						if (isAllowedCanvasResource(request.url.toString())) {
 							null // let it through
 						} else {
 							WebResourceResponse("text/plain", "utf-8", ByteArrayInputStream(ByteArray(0)))

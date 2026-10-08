@@ -194,7 +194,11 @@ The skill's cross-cutting rules still apply.
 
 A language model writes the files the WebView renders, so the canvas is untrusted.
 
-- The WebView navigates only to `127.0.0.1`. Every other URL is refused.
+- The WebView **navigates** only to `127.0.0.1`. Every other navigation is refused, so a
+  click cannot turn a canvas item into a browser.
+- **Amended 2026-10-08:** canvas items may load **resources** from the web — images, scripts,
+  fonts, iframes and `fetch` calls — over **HTTPS**. Plain `http:` to the outside stays refused,
+  and `file:`/`content:` stay off, so an item can never downgrade traffic or read the disk.
 - `allowFileAccess = false`, `allowContentAccess = false`.
 - **No `addJavascriptInterface` in v1.** No native bridge. Web items are pure web.
 - **`.git/` is never served.** The static handler refuses any dot-prefixed path segment, so the
