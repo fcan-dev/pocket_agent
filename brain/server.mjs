@@ -11,7 +11,7 @@
 //
 // Repositories (the permanent layer), target is `shell` or `canvas`:
 //   POST   /repo/{target}/clone   -> { url, token }
-//   GET    /repo/{target}/status  -> branch, remote, changed files
+//   GET    /repo/{target}/status  -> branch, remote, changed files, unpushed commit count
 //   GET    /repo/{target}/diff    -> unified diff of the working tree
 //   POST   /repo/{target}/commit  -> { message }
 //   POST   /repo/{target}/push    -> { token }, returns the pushed ref
@@ -19,8 +19,11 @@
 // Everything else:
 //   GET    /health                brain, model and shell repo status
 //   GET    /selftest              shell and file IO check
-//   GET    /providers             { providers: [...] } the providers this build knows
-//   POST   /config                { provider, model, apiKey, repoUrl, ... }
+//   GET    /providers             { providers: [...] } built-ins plus custom endpoint slugs
+//   GET    /models?provider=…     { models: [...] } catalog ids, or a probe for custom endpoints
+//   POST   /endpoints/probe       { baseUrl } -> { models: [...] } (502 when unreachable)
+//   POST   /config                { provider, model, apiKey, repoUrl, endpoints, systemPrompt, ... }
+//   GET    /chat/history          { messages: [{ from, text, thinking }] } the committed transcript
 //   POST   /chat                  { message, provider?, model?, apiKey? } -> { reply }
 //   POST   /chat/stream           { message, ... } -> SSE: delta / correct / error / done
 import { createServer } from "node:http";
@@ -31,6 +34,7 @@ import { ensureCanvasSeeded, readCanvasManifest, serveCanvasRequest } from "./ca
 import { createWidgetStore } from "./kv.mjs";
 import { ensureCanvasRepo, resolveTarget } from "./repos.mjs";
 import { createSseHub, createWatcher } from "./reload.mjs";
+import { fetchModels, registerCustomEndpoints, slugify } from "./providers.mjs";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { createModels } from "@earendil-works/pi-ai/models";
 import { anthropicProvider } from "@earendil-works/pi-ai/providers/anthropic";
@@ -122,6 +126,7 @@ const DEFAULT_CONFIG = {
 	canvasUrl: "",
 	canvasToken: "",
 	systemPrompt: "",
+	endpoints: [],
 };
 
 /** The instructions the user may rewrite. Replacing this does not cost the agent its bearings. */
@@ -154,23 +159,57 @@ applyKey(config.provider, config.apiKey);
 const models = createModels();
 for (const factory of FACTORIES) models.setProvider(factory());
 
+// Custom (local) endpoints: config holds what the user entered; the model lists are
+// probed and kept in memory only, since they are a property of the server, not of us.
+const customModels = new Map();
+const customSlugs = () => (config.endpoints ?? []).map((e) => slugify(e?.name));
+
+function syncCustomEndpoints() {
+	registerCustomEndpoints(
+		models,
+		(config.endpoints ?? []).map((e) => ({ ...e, models: customModels.get(slugify(e?.name)) ?? [] })),
+	);
+}
+
+async function probeEndpoint(endpoint) {
+	const slug = slugify(endpoint?.name);
+	try {
+		customModels.set(slug, await fetchModels(endpoint.baseUrl));
+		syncCustomEndpoints();
+	} catch {
+		// Unreachable now: the list stays empty and the app can probe on demand.
+	}
+}
+
+syncCustomEndpoints();
+for (const endpoint of config.endpoints ?? []) void probeEndpoint(endpoint);
+
+// The paths the agent needs to know. Device facts, not user writing: they are shown
+// read-only in the app and must not be editable, so the prompt preview and the prompt
+// itself read the same string.
+const pathsSectionText =
+	() =>
+		`Your working directory is a git clone of your own source, so files under it are your own ` +
+		`implementation. The canvas lives at ${CANVAS_DIR}: everything listed in its canvas.json is ` +
+		`what the user sees on screen. Write there to add something the user can see immediately.`;
+
 // What the agent is, and where it works. The preamble is the user's to rewrite; the
 // paths are facts about this device and are not.
 const PocketAgent = defineExtension({
 	name: "pocket-agent",
 	sections: [
 		section("preamble", () => config.systemPrompt?.trim() || DEFAULT_PREAMBLE, { tag: false }),
-		section(
-			"paths",
-			() =>
-				`Your working directory is a git clone of your own source, so files under it are your own ` +
-				`implementation. The canvas lives at ${CANVAS_DIR}: everything listed in its canvas.json is ` +
-				`what the user sees on screen. Write there to add something the user can see immediately.`,
-			{ tag: false },
-		),
+		section("paths", pathsSectionText, { tag: false }),
 		section("cwd", (input) => input.env?.cwd),
 	],
 });
+
+/** The actual prompt the model receives: the app renders this, never re-derives it. */
+const promptPreview = () => [
+	{ title: "preamble", text: config.systemPrompt?.trim() || DEFAULT_PREAMBLE, locked: false },
+	{ title: "paths", text: pathsSectionText(), locked: true },
+	{ title: "working directory", text: WORKSPACE, locked: true },
+];
 
 const registry = createRegistry();
 registry.install(CodingTools);
@@ -246,6 +285,7 @@ async function repoSummary(target) {
 		hasRemote: cloned ? await repo.hasRemote({ dir: target.dir }) : false,
 		triggersBuild: target.triggersBuild,
 		files,
+		ahead: cloned ? await repo.ahead({ dir: target.dir }) : 0,
 	};
 }
 
@@ -346,9 +386,44 @@ const server = createServer(async (req, res) => {
 
 		// The shell's provider dropdown. Sourced from the brain rather than the app
 		// so a provider the agent adds to this file shows up with no second list to
-		// keep in sync.
+		// keep in sync. Custom endpoints sit under the built-ins; a slug that would
+		// collide with a built-in name is dropped rather than shadowing it.
 		if (req.method === "GET" && req.url === "/providers") {
-			return json(res, 200, { providers: Object.keys(ENV_BY_PROVIDER) });
+			const builtins = Object.keys(ENV_BY_PROVIDER);
+			const customs = [...new Set(customSlugs())].filter((slug) => !builtins.includes(slug));
+			return json(res, 200, { providers: [...builtins, ...customs] });
+		}
+
+		// The app probes before saving an endpoint, so an unreachable server is a
+		// visible error instead of a silently dead entry.
+		if (req.method === "POST" && req.url === "/endpoints/probe") {
+			const body = JSON.parse((await readBody(req)) || "{}");
+			try {
+				return json(res, 200, { models: await fetchModels(String(body.baseUrl ?? "")) });
+			} catch (error) {
+				return json(res, 502, { error: error instanceof Error ? error.message : String(error) });
+			}
+		}
+
+		// Model ids for a provider: the catalog for built-ins, a live probe for
+		// custom endpoints (cached once it has answered).
+		if (req.method === "GET" && (req.url ?? "").startsWith("/models")) {
+			const provider = new URL(req.url, "http://x").searchParams.get("provider") ?? "";
+			const endpoint = (config.endpoints ?? []).find((e) => slugify(e?.name) === provider);
+			if (endpoint) {
+				let ids = customModels.get(provider);
+				if (!ids) {
+					try {
+						ids = await fetchModels(endpoint.baseUrl);
+						customModels.set(provider, ids);
+						syncCustomEndpoints();
+					} catch (error) {
+						return json(res, 502, { error: error instanceof Error ? error.message : String(error) });
+					}
+				}
+				return json(res, 200, { models: ids });
+			}
+			return json(res, 200, { models: models.getModels(provider).map((m) => m.id) });
 		}
 
 		if (req.method === "GET" && req.url === "/config") {
@@ -356,6 +431,8 @@ const server = createServer(async (req, res) => {
 				provider: config.provider,
 				model: config.model,
 				systemPrompt: config.systemPrompt ?? "",
+				endpoints: config.endpoints ?? [],
+				promptPreview: promptPreview(),
 			});
 		}
 
@@ -364,6 +441,11 @@ const server = createServer(async (req, res) => {
 			config = { ...config, ...body };
 			saveConfig(config);
 			applyKey(config.provider, config.apiKey);
+			syncCustomEndpoints();
+			// A freshly added or changed endpoint gets its model list in the
+			// background; the first /models request fills it in if the probe
+			// has not landed yet.
+			for (const endpoint of body.endpoints ?? []) void probeEndpoint(endpoint);
 			await root.configure({ model: { provider: config.provider, modelId: config.model }, cwd: WORKSPACE }, ctx);
 			return json(res, 200, { ok: true, provider: config.provider, model: config.model });
 		}
@@ -379,8 +461,33 @@ const server = createServer(async (req, res) => {
 				};
 				saveConfig(config);
 				applyKey(config.provider, config.apiKey);
+				// A model id the endpoint has not reported yet (a hand-typed name)
+				// is registered on demand so the run can start.
+				const endpoint = (config.endpoints ?? []).find((e) => slugify(e?.name) === config.provider);
+				if (endpoint && config.model) {
+					const ids = customModels.get(config.provider) ?? [];
+					if (!ids.includes(config.model)) {
+						customModels.set(config.provider, [...ids, config.model]);
+						syncCustomEndpoints();
+					}
+				}
 				await root.configure({ model: { provider: config.provider, modelId: config.model }, cwd: WORKSPACE }, ctx);
 			}
+		}
+
+		// The transcript the app renders: the committed entries, oldest first.
+		// Tool chatter and bookkeeping kinds are not surfaced.
+		if (req.method === "GET" && req.url === "/chat/history") {
+			const page = await root.entries({}, 500, undefined, ctx);
+			const messages = [...page.items]
+				.reverse()
+				.filter((entry) => entry.kind === "pi.user" || entry.kind === "pi.assistant")
+				.map((entry) =>
+					entry.kind === "pi.user"
+						? { from: "you", text: entryText(entry), thinking: "" }
+						: { from: "agent", text: assistantText(entry.model?.[0]), thinking: assistantThinking(entry.model?.[0]) },
+				);
+			return json(res, 200, { messages });
 		}
 
 		if (req.method === "POST" && req.url === "/chat") {

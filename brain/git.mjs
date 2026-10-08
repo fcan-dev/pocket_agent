@@ -139,6 +139,42 @@ export async function commit({ dir, message }) {
 }
 
 /**
+ * Commits on the current branch that the remote does not have yet.
+ *
+ * The walk stops at `refs/remotes/origin/<branch>`. A repo that never pushed has
+ * no such ref, in which case every commit counts: a local canvas with commits and
+ * no remote still has things to push.
+ */
+export async function ahead({ dir }) {
+	if (!isRepo(dir)) return 0;
+	const branch = (await branchName({ dir })) ?? "main";
+	let remoteOid;
+	try {
+		remoteOid = await gitDefault.resolveRef({ fs, dir, ref: `refs/remotes/origin/${branch}` });
+	} catch {
+		remoteOid = null;
+	}
+	let oid;
+	try {
+		oid = await gitDefault.resolveRef({ fs, dir, ref: branch });
+	} catch {
+		return 0;
+	}
+	// Walk the first-parent chain back to the remote ref. isomorphic-git's log
+	// yields commit objects without oids, so the walk reads them one at a time.
+	const seen = new Set();
+	let count = 0;
+	while (oid && !seen.has(oid)) {
+		seen.add(oid);
+		if (oid === remoteOid) return count;
+		const { commit } = await gitDefault.readCommit({ fs, dir, oid });
+		count++;
+		oid = commit.parent?.[0] ?? null;
+	}
+	return count;
+}
+
+/**
  * Push the target's branch to origin, creating the branch on the remote when it
  * does not exist yet. The user should never have to create it on GitHub first.
  */

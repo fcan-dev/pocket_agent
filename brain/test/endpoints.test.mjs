@@ -1,0 +1,156 @@
+import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import { createServer } from "node:http";
+import { mkdtemp } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import test, { after, before } from "node:test";
+
+// The custom-endpoint path, end to end: a fake OpenAI-compatible model server
+// (the shape llama.cpp's `server` serves) plus a real brain pointed at it.
+
+let brain;
+let fake;
+const brainPort = 8841;
+const base = `http://127.0.0.1:${brainPort}`;
+let fakeBase;
+
+function sseChunk(res, id, delta, finishReason = null) {
+	res.write(
+		`data: ${JSON.stringify({
+			id,
+			object: "chat.completion.chunk",
+			created: 1,
+			model: "fake-model",
+			choices: [{ index: 0, delta, finish_reason: finishReason }],
+		})}\n\n`,
+	);
+}
+
+before(async () => {
+	fake = createServer((req, res) => {
+		if (req.method === "GET" && req.url === "/v1/models") {
+			res.writeHead(200, { "Content-Type": "application/json" });
+			res.end(JSON.stringify({ data: [{ id: "fake-model" }] }));
+			return;
+		}
+		if (req.method === "POST" && req.url === "/v1/chat/completions") {
+			res.writeHead(200, { "Content-Type": "text/event-stream" });
+			sseChunk(res, "c1", { role: "assistant", content: "Hello" });
+			sseChunk(res, "c1", { content: " world" });
+			sseChunk(res, "c1", {}, "stop");
+			res.write("data: [DONE]\n\n");
+			res.end();
+			return;
+		}
+		res.writeHead(404);
+		res.end();
+	});
+	await new Promise((r) => fake.listen(0, "127.0.0.1", r));
+	fakeBase = `http://127.0.0.1:${fake.address().port}/v1`;
+
+	const brainDir = await mkdtemp(join(tmpdir(), "endpoints-brain-"));
+	const workspace = await mkdtemp(join(tmpdir(), "endpoints-ws-"));
+	const canvas = await mkdtemp(join(tmpdir(), "endpoints-canvas-"));
+	brain = spawn(process.execPath, ["server.mjs"], {
+		cwd: new URL("..", import.meta.url).pathname,
+		env: {
+			...process.env,
+			PORT: String(brainPort),
+			BRAIN_DIR: brainDir,
+			WORKSPACE: workspace,
+			CANVAS_DIR: canvas,
+		},
+		stdio: "ignore",
+	});
+	for (let i = 0; i < 60; i++) {
+		try {
+			if ((await fetch(`${base}/health`)).ok) return;
+		} catch {
+			// waiting
+		}
+		await new Promise((r) => setTimeout(r, 200));
+	}
+	throw new Error("brain never became healthy");
+});
+
+after(() => {
+	brain?.kill();
+	fake?.close();
+});
+
+async function postJson(path, body) {
+	const res = await fetch(`${base}${path}`, {
+		method: "POST",
+		headers: { "Content-Type": "application/json" },
+		body: JSON.stringify(body),
+	});
+	return { status: res.status, body: await res.json() };
+}
+
+test("probe reads the endpoint's model list", async () => {
+	const { status, body } = await postJson("/endpoints/probe", { baseUrl: fakeBase });
+	assert.equal(status, 200);
+	assert.deepEqual(body.models, ["fake-model"]);
+});
+
+test("probe fails for an unreachable endpoint", async () => {
+	const { status, body } = await postJson("/endpoints/probe", { baseUrl: "http://127.0.0.1:1/v1" });
+	assert.equal(status, 502);
+	assert.ok(body.error);
+});
+
+test("a saved endpoint appears in the provider list", async () => {
+	const { status } = await postJson("/config", {
+		endpoints: [{ name: "Local", baseUrl: fakeBase }],
+	});
+	assert.equal(status, 200);
+	const providers = await (await fetch(`${base}/providers`)).json();
+	assert.ok(providers.providers.includes("local"), `got ${JSON.stringify(providers.providers)}`);
+});
+
+test("GET /models reports the endpoint's models", async () => {
+	const body = await (await fetch(`${base}/models?provider=local`)).json();
+	assert.deepEqual(body.models, ["fake-model"]);
+});
+
+test("chat round-trips through the custom endpoint", async () => {
+	const { status, body } = await postJson("/config", { provider: "local", model: "fake-model" });
+	assert.equal(status, 200);
+	const chat = await postJson("/chat", { message: "hi" });
+	assert.equal(chat.status, 200, JSON.stringify(chat.body));
+	assert.equal(chat.body.reply, "Hello world");
+});
+
+test("GET /chat/history maps the transcript", async () => {
+	const body = await (await fetch(`${base}/chat/history`)).json();
+	assert.deepEqual(body.messages, [
+		{ from: "you", text: "hi", thinking: "" },
+		{ from: "agent", text: "Hello world", thinking: "" },
+	]);
+});
+
+test("prompt preview shows the built-in preamble when none is set", async () => {
+	const before = await (await fetch(`${base}/config`)).json();
+	const sections = before.promptPreview;
+	assert.equal(sections.length, 3);
+	assert.equal(sections[0].locked, false);
+	assert.match(sections[0].text, /Pocket Agent/);
+	assert.equal(sections[1].locked, true);
+	assert.equal(sections[2].locked, true);
+});
+
+test("prompt preview shows the custom prompt once set", async () => {
+	await postJson("/config", { systemPrompt: "Be brief." });
+	const body = await (await fetch(`${base}/config`)).json();
+	assert.equal(body.promptPreview[0].text, "Be brief.");
+});
+
+test("repo status reports the unpushed commit count", async () => {
+	await postJson("/repo/canvas/commit", { message: "first" });
+	let body = await (await fetch(`${base}/repo/canvas/status`)).json();
+	assert.equal(body.ahead, 1);
+	await postJson("/repo/canvas/commit", { message: "second" });
+	body = await (await fetch(`${base}/repo/canvas/status`)).json();
+	assert.equal(body.ahead, 2);
+});
