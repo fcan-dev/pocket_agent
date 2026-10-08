@@ -1,7 +1,9 @@
 package dev.fcan.pocketagent.ui
 
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -13,7 +15,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Button
@@ -24,6 +26,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -116,7 +119,11 @@ fun ChatPanel(
 			modifier = Modifier.weight(1f).fillMaxWidth().padding(horizontal = 16.dp),
 			verticalArrangement = Arrangement.spacedBy(10.dp),
 		) {
-			items(messages) { message -> MessageBubble(message) }
+			itemsIndexed(messages) { index, message ->
+				// The placeholder belongs to the live bubble only; finished bubbles
+				// that ended with nothing say so with a dot, not a spinner.
+				MessageBubble(message, working = busy && index == messages.lastIndex)
+			}
 		}
 
 		// Both lanes, in order of consequence: the shell one builds an APK, so it comes
@@ -237,7 +244,7 @@ private fun UpdateStrip(update: Update, busy: Boolean, note: String, onInstall: 
  * transcript can be scanned by shape and colour without reading it.
  */
 @Composable
-fun MessageBubble(message: Msg) {
+fun MessageBubble(message: Msg, working: Boolean = false) {
 	val isUser = message.from == "you"
 	Row(
 		modifier = Modifier.fillMaxWidth(),
@@ -254,10 +261,47 @@ fun MessageBubble(message: Msg) {
 				style = MaterialTheme.typography.labelSmall,
 				color = if (isUser) OnAccent else TextFaint,
 			)
+			if (!isUser && message.thinking.isNotBlank()) ThinkingBlock(message.thinking)
 			Text(
-				text = message.text,
+				text = when {
+					message.text.isNotEmpty() -> message.text
+					working -> "Working…"
+					else -> "…"
+				},
 				style = MaterialTheme.typography.bodyLarge,
-				color = if (isUser) OnAccent else TextPrimary,
+				color = if (isUser) OnAccent else if (message.text.isEmpty()) TextFaint else TextPrimary,
+			)
+		}
+	}
+}
+
+/**
+ * The model's reasoning, collapsed by default — the bubble must stay readable,
+ * and the thinking is there when asked for. Tapping the header toggles it.
+ */
+@Composable
+private fun ThinkingBlock(text: String) {
+	val expanded = remember { mutableStateOf(false) }
+	Column(
+		modifier = Modifier
+			.fillMaxWidth()
+			.padding(top = 6.dp)
+			.clip(ShapeScale.cardShape)
+			.background(SurfaceColor)
+			.clickable { expanded.value = !expanded.value }
+			.padding(horizontal = 8.dp, vertical = 6.dp),
+	) {
+		Text(
+			text = if (expanded.value) "Thinking ▾" else "Thinking ▸",
+			style = MaterialTheme.typography.labelSmall,
+			color = TextFaint,
+		)
+		AnimatedVisibility(visible = expanded.value) {
+			Text(
+				text = text,
+				style = MaterialTheme.typography.labelSmall,
+				color = TextMuted,
+				fontFamily = FontFamily.Monospace,
 			)
 		}
 	}

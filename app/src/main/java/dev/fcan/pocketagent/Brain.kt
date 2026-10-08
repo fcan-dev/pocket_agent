@@ -99,6 +99,87 @@ object Brain {
 		return JSONObject(call(settings.brainUrl, "/chat", "POST", body, 600_000)).optString("reply", "")
 	}
 
+	/**
+	 * One streaming chat turn. [onDelta] appends text or thinking as it is produced;
+	 * [onCorrect] replaces the whole bubble if the brain's authoritative transcript
+	 * disagrees with what streamed. Throws when the run fails.
+	 *
+	 * The callbacks run on the IO dispatcher, so callers must touch only
+	 * thread-safe state (Compose snapshot state is).
+	 */
+	suspend fun chatStream(
+		baseUrl: String,
+		provider: String,
+		model: String,
+		apiKey: String,
+		message: String,
+		onDelta: (kind: String, delta: String) -> Unit,
+		onCorrect: (text: String, thinking: String) -> Unit,
+	) = withContext(Dispatchers.IO) {
+		val body = JSONObject()
+			.put("message", message)
+			.put("provider", provider)
+			.put("model", model)
+			.put("apiKey", apiKey)
+		val conn = open("${baseUrl.trimEnd('/')}/chat/stream", "POST", 600_000)
+		var failure: String? = null
+		try {
+			conn.doOutput = true
+			conn.outputStream.use { it.write(body.toString().toByteArray()) }
+			if (conn.responseCode !in 200..299) throw Exception("HTTP ${conn.responseCode}")
+			val parser = SseParser()
+			val reader = conn.inputStream.bufferedReader()
+			while (true) {
+				val line = reader.readLine() ?: break
+				parser.feed(line)?.let { event ->
+					val data = event.data
+					when (event.name) {
+						"delta" -> onDelta(data.optString("kind"), data.optString("delta"))
+						"correct" -> onCorrect(data.optString("text"), data.optString("thinking"))
+						"error" ->
+							failure = data
+								.optString("detail")
+								.ifBlank { data.optString("error") }
+								.ifBlank { "chat failed" }
+					}
+				}
+			}
+		} finally {
+			conn.disconnect()
+		}
+		failure?.let { throw Exception(it) }
+	}
+
+	/**
+	 * Subscribes to canvas reload events. [onEvent] receives the changed path
+	 * relative to the canvas root. Returns when the stream closes (for example
+	 * when the brain restarts); the caller reconnects.
+	 */
+	suspend fun canvasEvents(baseUrl: String, onEvent: (path: String) -> Unit) {
+		withContext(Dispatchers.IO) {
+			val conn = open("${baseUrl.trimEnd('/')}/canvas/events", "GET", 0)
+			try {
+				val parser = SseParser()
+				val reader = conn.inputStream.bufferedReader()
+				while (true) {
+					val line = reader.readLine() ?: break
+					parser.feed(line)?.let { event ->
+						if (event.name == "reload") onEvent(event.data.optString("path"))
+					}
+				}
+			} finally {
+				conn.disconnect()
+			}
+		}
+	}
+
+	/** The providers this brain build knows, or null when the brain does not answer. */
+	suspend fun providers(baseUrl: String): List<String>? {
+		val json = runCatching { JSONObject(call(baseUrl, "/providers", "GET", null, 8_000)) }.getOrNull() ?: return null
+		val arr = json.optJSONArray("providers") ?: return null
+		return (0 until arr.length()).map { arr.getString(it) }
+	}
+
 	suspend fun canvasItems(baseUrl: String): List<CanvasItem> =		// A canvas that cannot read its manifest still draws: the empty state is a
 		// better answer than an exception on the only screen in the app.
 		runCatching { parseItems(call(baseUrl, "/canvas/manifest.json", "GET", null, 8_000)) }

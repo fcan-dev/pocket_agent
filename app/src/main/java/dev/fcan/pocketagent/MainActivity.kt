@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
@@ -61,7 +62,14 @@ class MainActivity : ComponentActivity() {
 	}
 }
 
-data class Msg(val from: String, val text: String)
+/**
+ * One chat line. [thinking] is the model's private reasoning: shown in a
+ * collapsible block, hidden by default, exactly like the coding agent.
+ */
+data class Msg(val from: String, val text: String, val thinking: String = "")
+
+/** True when the bubble has nothing in it yet. */
+fun Msg.isEmpty() = text.isEmpty() && thinking.isEmpty()
 
 /**
  * One screen, plus a sidebar over it.
@@ -131,18 +139,39 @@ fun PocketAgentApp() {
 		val text = input.trim()
 		if (text.isEmpty() || busy) return
 		input = ""
-		messages = messages + Msg("you", text)
+		messages = messages + Msg("you", text) + Msg("agent", "", "")
 		busy = true
+		// The reply streams into that trailing bubble as it is produced.
+		val index = messages.size - 1
+		fun patch(transform: (Msg) -> Msg) {
+			if (index < messages.size) messages = messages.mapIndexed { i, m -> if (i == index) transform(m) else m }
+		}
 		scope.launch {
-			val reply = when {
-				settings.apiKey.isBlank() -> "Add your API key in Settings first."
-				else -> try {
-					Brain.chat(settings, text)
+			if (settings.apiKey.isBlank()) {
+				patch { if (it.isEmpty()) it.copy(text = "Add your API key in Settings first.") else it }
+			} else {
+				try {
+					Brain.chatStream(
+						baseUrl = settings.brainUrl,
+						provider = settings.provider,
+						model = settings.model,
+						apiKey = settings.apiKey,
+						message = text,
+						onDelta = { kind, delta ->
+							patch { m ->
+								if (kind == "thinking") m.copy(thinking = m.thinking + delta) else m.copy(text = m.text + delta)
+							}
+						},
+						onCorrect = { reply, thinking ->
+							patch { m -> m.copy(text = reply, thinking = thinking) }
+						},
+					)
 				} catch (e: Exception) {
-					e.message ?: e.toString()
+					// An error that replaces nothing keeps whatever streamed; one that
+					// replaces nothing at all becomes the bubble's text.
+					patch { m -> if (m.isEmpty()) m.copy(text = e.message ?: e.toString()) else m }
 				}
 			}
-			messages = messages + Msg("agent", reply)
 			busy = false
 		}
 	}
@@ -161,7 +190,9 @@ fun PocketAgentApp() {
 
 	BackHandler(enabled = sidebar.isOpen) { sidebar.close() }
 
-	Box(modifier = Modifier.fillMaxSize().background(dev.fcan.pocketagent.ui.Background)) {
+	// statusBarsPadding last: the background still fills under the notification
+	// bar, only the content starts below it.
+	Box(modifier = Modifier.fillMaxSize().background(dev.fcan.pocketagent.ui.Background).statusBarsPadding()) {
 		CanvasScreen(brainUrl = settings.brainUrl)
 
 		// The handle: tap opens the sidebar, drag from the edge opens it too.
@@ -275,6 +306,7 @@ fun PocketAgentApp() {
 	if (showSettings) {
 		SettingsDialog(
 			initial = settings,
+			baseUrl = settings.brainUrl,
 			onDismiss = { showSettings = false },
 			onSave = { updated ->
 				store.save(updated)

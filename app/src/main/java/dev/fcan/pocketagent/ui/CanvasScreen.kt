@@ -50,6 +50,10 @@ private sealed interface CanvasState {
 fun CanvasScreen(brainUrl: String, modifier: Modifier = Modifier) {
 	var state by remember { mutableStateOf<CanvasState>(CanvasState.Loading) }
 	var reloadToken by remember { mutableStateOf(0) }
+	// One signal the tiles read: bumped for every canvas event and every manual
+	// refresh; [canvasPath] says which file moved ("" = reload everything).
+	var canvasTick by remember { mutableStateOf(0) }
+	var canvasPath by remember { mutableStateOf("") }
 
 	LaunchedEffect(brainUrl, reloadToken) {
 		// The brain is started alongside the UI, so the canvas has to wait for it rather
@@ -71,6 +75,36 @@ fun CanvasScreen(brainUrl: String, modifier: Modifier = Modifier) {
 		}
 	}
 
+	// Live reload: the brain broadcasts every canvas change over SSE. On each event
+	// the manifest is re-fetched (add/remove/retitle/resize) and the tiles decide
+	// for themselves whether the changed file is theirs. When the stream closes —
+	// a brain restart — the loop reconnects, and the re-fetch covers what changed.
+	LaunchedEffect(brainUrl) {
+		while (true) {
+			runCatching {
+				Brain.canvasEvents(baseUrl = brainUrl) { path ->
+					canvasPath = path
+					canvasTick += 1
+				}
+			}
+			delay(2_000)
+		}
+	}
+
+	LaunchedEffect(canvasTick) {
+		if (canvasTick == 0) return@LaunchedEffect
+		val items = Brain.canvasItems(brainUrl)
+		// A failed fetch is indistinguishable from an empty canvas; keep the old
+		// items rather than blanking the screen on a hiccup.
+		if (items.isNotEmpty()) state = CanvasState.Ready(items)
+	}
+
+	fun refresh() {
+		canvasPath = ""
+		canvasTick += 1
+		reloadToken += 1
+	}
+
 	Column(modifier = modifier.fillMaxSize()) {
 		Row(
 			modifier = Modifier
@@ -84,20 +118,23 @@ fun CanvasScreen(brainUrl: String, modifier: Modifier = Modifier) {
 				color = TextPrimary,
 				modifier = Modifier.weight(1f),
 			)
+			TextButton(onClick = { refresh() }) {
+				Text("Refresh", color = Accent, style = MaterialTheme.typography.labelSmall)
+			}
 		}
 
 		when (val current = state) {
 			CanvasState.Loading -> CanvasSkeleton()
-			is CanvasState.Unreachable -> CanvasUnreachable(current.detail) { reloadToken += 1 }
+			is CanvasState.Unreachable -> CanvasUnreachable(current.detail) { refresh() }
 			is CanvasState.Ready ->
 				if (current.items.isEmpty()) CanvasEmpty()
-				else CanvasGrid(current.items, brainUrl)
+				else CanvasGrid(current.items, brainUrl, canvasTick, canvasPath)
 		}
 	}
 }
 
 @Composable
-private fun CanvasGrid(items: List<CanvasItem>, brainUrl: String) {
+private fun CanvasGrid(items: List<CanvasItem>, brainUrl: String, canvasTick: Int, canvasPath: String) {
 	LazyVerticalGrid(
 		columns = GridCells.Fixed(2),
 		modifier = Modifier.fillMaxSize(),
@@ -112,9 +149,19 @@ private fun CanvasGrid(items: List<CanvasItem>, brainUrl: String) {
 			// parsed and then ignored, which is worse than not having the field.
 			span = { item -> GridItemSpan(if (item.size == "1x1") 1 else 2) },
 		) { item ->
+			// This tile's reload signal: bumped when its own file changed, when the
+			// manifest or anything outside items/ changed, or on a manual refresh.
+			// A tile is not reloaded for a stranger's file, so one widget's state
+			// survives another widget's edit.
+			val reloadToken = remember(item.id, canvasTick, canvasPath) {
+				if (canvasTick == 0) 0
+				else if (canvasPath.isBlank() || canvasPath == "canvas.json" || !canvasPath.startsWith("items/")) canvasTick
+				else canvasTick.takeIf { canvasPath == "items/${item.id}" || canvasPath.startsWith("items/${item.id}/") } ?: 0
+			}
 			ItemTile(
 				item = item,
 				brainUrl = brainUrl,
+				reloadToken = reloadToken,
 				modifier = Modifier
 					.animateItem()
 					.height(if (item.size == "2x2") 300.dp else TileMinHeight),

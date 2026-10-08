@@ -14,10 +14,14 @@
 		android:theme="@style/Theme.PocketAgent"
 		android:usesCleartextTraffic="true">
 
+		<!-- adjustResize: the window shrinks for the keyboard, so only the input row
+		     rises and the conversation scrolls; adjustPan would slide the whole app up
+		     under the notification bar. -->
 		<activity
 			android:name=".MainActivity"
 			android:configChanges="orientation|screenSize|screenLayout|keyboardHidden|uiMode"
-			android:exported="true">
+			android:exported="true"
+			android:windowSoftInputMode="adjustResize">
 			<intent-filter>
 				<action android:name="android.intent.action.MAIN" />
 				<category android:name="android.intent.category.LAUNCHER" />

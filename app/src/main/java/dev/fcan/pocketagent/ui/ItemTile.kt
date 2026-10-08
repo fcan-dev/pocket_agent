@@ -18,6 +18,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -37,7 +39,7 @@ import dev.fcan.pocketagent.isKnownKind
  * and says so plainly when it does not, rather than rendering nothing.
  */
 @Composable
-fun ItemTile(item: CanvasItem, brainUrl: String, modifier: Modifier = Modifier) {
+fun ItemTile(item: CanvasItem, brainUrl: String, reloadToken: Int = 0, modifier: Modifier = Modifier) {
 	Column(
 		modifier = modifier
 			.clip(ShapeScale.cardShape)
@@ -58,7 +60,11 @@ fun ItemTile(item: CanvasItem, brainUrl: String, modifier: Modifier = Modifier) 
 				.background(SurfaceColor),
 		) {
 			if (isKnownKind(item.kind)) {
-				WebItemView(url = canvasItemUrl(brainUrl, item.id), modifier = Modifier.fillMaxSize())
+				WebItemView(
+					url = canvasItemUrl(brainUrl, item.id),
+					reloadToken = reloadToken,
+					modifier = Modifier.fillMaxSize(),
+				)
 			} else {
 				PendingKind(kind = item.kind)
 			}
@@ -97,12 +103,23 @@ private fun PendingKind(kind: String) {
  *
  * Loopback-only, no file access, no JavaScript bridge. A model writes what this loads,
  * so the WebView is a boundary rather than a convenience.
+ *
+ * [reloadToken] rises whenever this item's own file changed (or on a manual
+ * refresh); the page reloads exactly then. It is not reloaded on recomposition
+ * for opening the sidebar, so an item's state survives unrelated layout passes.
  */
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
-fun WebItemView(url: String, modifier: Modifier = Modifier) {
+fun WebItemView(url: String, reloadToken: Int = 0, modifier: Modifier = Modifier) {
+	val lastToken = remember { mutableStateOf(0) }
 	AndroidView(
 		modifier = modifier,
+		update = { view ->
+			if (reloadToken != lastToken.value) {
+				lastToken.value = reloadToken
+				view.reload()
+			}
+		},
 		factory = { context ->
 			WebView(context).apply {
 				settings.javaScriptEnabled = true

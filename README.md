@@ -44,7 +44,9 @@ private GitHub repo (this repo)
 - [x] **The agent has coding tools** (`read`/`write`/`edit`/`bash`) working against a git clone of this repo, on the phone
 - [x] **Review → commit → push from the app** (isomorphic-git, so no git binary is needed on Android)
 - [x] **In-app updates** — CI publishes a rolling `latest` release and the app installs it itself
-- [ ] Provider dropdown instead of a free-text field
+- [x] Provider dropdown instead of a free-text field (list served by the brain's `GET /providers`)
+- [x] **Streaming chat** — the reply fills in as the model speaks (`POST /chat/stream`, deltas from pi-durable's event watch), with the model's thinking in a collapsible block, hidden by default
+- [x] **Live canvas** — the brain's SSE reload channel reaches the app: a changed widget reloads in place, a changed manifest re-lays the grid, plus a manual Refresh
 - [ ] Let the agent rebuild/reload on-device instead of waiting for CI
 
 ## How the bundled Node works
