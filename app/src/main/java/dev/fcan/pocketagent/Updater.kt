@@ -16,12 +16,13 @@ import java.net.URL
 data class Update(val versionCode: Int, val assetId: Long, val assetName: String)
 
 /**
- * In-app updates from the rolling `latest` GitHub release. The asset is named
- * `pocket-agent-<versionCode>.apk`, so the phone can tell whether the published
- * build is newer than the one it is running.
+ * In-app updates from the rolling `latest` GitHub release. The APK asset keeps a
+ * constant name; the published versionCode is read from the notes the workflow
+ * writes ("Automated build N …"), so no one has to rename a file per build.
  */
 object Updater {
-	private const val TAG_PREFIX = "pocket-agent-"
+	private const val ASSET_NAME = "pocket-agent.apk"
+	private val VERSION_IN_NOTES = Regex("""Automated build (\d+)""")
 	private const val USER_AGENT = "PocketAgent"
 
 	fun installedVersionCode(context: Context): Int {
@@ -60,26 +61,31 @@ object Updater {
 		)
 		try {
 			if (conn.responseCode !in 200..299) return@withContext null
-			val json = JSONObject(conn.inputStream.bufferedReader().use { it.readText() })
-			val assets = json.optJSONArray("assets") ?: return@withContext null
-			var newest: Update? = null
-			for (index in 0 until assets.length()) {
-				val asset = assets.getJSONObject(index)
-				val name = asset.optString("name")
-				val code = Regex("""$TAG_PREFIX(\d+)\.apk""").find(name)?.groupValues?.get(1)?.toIntOrNull()
-				if (code == null) continue
-				if (newest == null || code > newest.versionCode) {
-					newest = Update(code, asset.optLong("id"), name)
-				}
-			}
-			val installed = installedVersionCode(context)
-			newest?.takeIf { it.versionCode > installed }
+			parseUpdate(conn.inputStream.bufferedReader().use { it.readText() }, installedVersionCode(context))
 		} catch (t: Throwable) {
 			null
 		} finally {
 			conn.disconnect()
 		}
 	}
+
+	/**
+	 * The rolling release's JSON to an update, or null when it is not newer. A
+	 * payload with no version note or no APK asset means "no update" rather than an
+	 * exception: a bad response must never look like a crash.
+	 */
+	fun parseUpdate(releaseJson: String, installed: Int): Update? = runCatching {
+		val release = JSONObject(releaseJson)
+		val code = VERSION_IN_NOTES.find(release.optString("body"))?.groupValues?.get(1)?.toIntOrNull()
+			?: return@runCatching null
+		val assets = release.optJSONArray("assets") ?: return@runCatching null
+		val asset = (0 until assets.length())
+			.map { assets.getJSONObject(it) }
+			.firstOrNull { it.optString("name") == ASSET_NAME }
+			?: return@runCatching null
+		if (code <= installed) return@runCatching null
+		Update(code, asset.optLong("id"), ASSET_NAME)
+	}.getOrNull()
 
 	/** Download the release asset into the cache dir, following the signed redirect by hand. */
 	suspend fun download(context: Context, repoUrl: String, token: String, update: Update): File =

@@ -100,9 +100,10 @@ execution environment (shell + file I/O) on any device.
 
 ## Updating itself
 
-CI publishes a rolling **`latest`** release whose asset is named
-`pocket-agent-<versionCode>.apk`. The app polls it, and when the published versionCode is higher
-than the installed one it shows an **"Update available · build N"** banner. Tapping **Install**
+CI publishes a rolling **`latest`** release with a constant `pocket-agent.apk` asset; the build
+number lives in the notes ("Automated build N …"), not in the file name. The app polls it, and when
+the published versionCode is higher than the installed one it shows an **"Update available ·
+build N"** banner. Tapping **Install**
 downloads the APK (following GitHub's signed redirect by hand, because the repo is private) and
 hands it to the system installer. Android requires one-time consent for "install unknown apps";
 the app detects that and opens the right settings screen.
