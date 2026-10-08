@@ -19,8 +19,10 @@
 // Everything else:
 //   GET    /health                brain, model and shell repo status
 //   GET    /selftest              shell and file IO check
+//   GET    /providers             { providers: [...] } the providers this build knows
 //   POST   /config                { provider, model, apiKey, repoUrl, ... }
 //   POST   /chat                  { message, provider?, model?, apiKey? } -> { reply }
+//   POST   /chat/stream           { message, ... } -> SSE: delta / correct / error / done
 import { createServer } from "node:http";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -42,7 +44,16 @@ import { openaiProvider } from "@earendil-works/pi-ai/providers/openai";
 import { openrouterProvider } from "@earendil-works/pi-ai/providers/openrouter";
 import { togetherProvider } from "@earendil-works/pi-ai/providers/together";
 import { xaiProvider } from "@earendil-works/pi-ai/providers/xai";
-import { createRegistry, defineExtension, Harness, section } from "@earendil-works/pi-durable";
+import { createRegistry, defineExtension, Harness, section, watchEvents } from "@earendil-works/pi-durable";
+import {
+	assistantText,
+	assistantThinking,
+	authoritative,
+	createStreamState,
+	needsCorrection,
+	sseFrame,
+	toStreamEvents,
+} from "./stream.mjs";
 import { NodeExecutionEnv } from "@earendil-works/pi-durable/env/node";
 import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node";
 import { CodingTools } from "@earendil-works/pi-durable/tools";
@@ -333,6 +344,13 @@ const server = createServer(async (req, res) => {
 			});
 		}
 
+		// The shell's provider dropdown. Sourced from the brain rather than the app
+		// so a provider the agent adds to this file shows up with no second list to
+		// keep in sync.
+		if (req.method === "GET" && req.url === "/providers") {
+			return json(res, 200, { providers: Object.keys(ENV_BY_PROVIDER) });
+		}
+
 		if (req.method === "GET" && req.url === "/config") {
 			return json(res, 200, {
 				provider: config.provider,
@@ -350,8 +368,8 @@ const server = createServer(async (req, res) => {
 			return json(res, 200, { ok: true, provider: config.provider, model: config.model });
 		}
 
-		if (req.method === "POST" && req.url === "/chat") {
-			const body = JSON.parse((await readBody(req)) || "{}");
+		/** Apply provider/model/key overrides from a chat body and re-point the harness. */
+		async function applyChatOverrides(body) {
 			if (body.provider || body.model || body.apiKey) {
 				config = {
 					...config,
@@ -363,8 +381,72 @@ const server = createServer(async (req, res) => {
 				applyKey(config.provider, config.apiKey);
 				await root.configure({ model: { provider: config.provider, modelId: config.model }, cwd: WORKSPACE }, ctx);
 			}
+		}
+
+		if (req.method === "POST" && req.url === "/chat") {
+			const body = JSON.parse((await readBody(req)) || "{}");
+			await applyChatOverrides(body);
 			const result = await ask(String(body.message ?? ""));
 			return json(res, result.error ? 500 : 200, result);
+		}
+
+		// The streaming variant. Deltas commit at most every 100 ms inside pi-durable,
+		// so the bubble fills in as the run proceeds; a `correct` frame settles it
+		// against the authoritative transcript, and `done` closes the stream.
+		if (req.method === "POST" && req.url === "/chat/stream") {
+			const body = JSON.parse((await readBody(req)) || "{}");
+			await applyChatOverrides(body);
+			const message = String(body.message ?? "");
+
+			res.writeHead(200, { "Content-Type": "text/event-stream", "Cache-Control": "no-store", Connection: "keep-alive" });
+			const send = (event, data) => {
+				try {
+					res.write(sseFrame(event, data));
+				} catch {
+					// the client went away; the run itself runs to completion
+				}
+			};
+
+			const state = createStreamState();
+			const stream = await watchEvents(harness, root.id, ctx);
+			// A generation already in flight when we attached (a run resumed after a
+			// crash) is seeded so its partial does not appear out of thin air.
+			const partial = stream.snapshot.generation?.message;
+			if (partial) {
+				const text = assistantText(partial);
+				const thinking = assistantThinking(partial);
+				if (text) {
+					state.sent.text = text;
+					send("delta", { kind: "text", delta: text });
+				}
+				if (thinking) {
+					state.sent.thinking = thinking;
+					send("delta", { kind: "thinking", delta: thinking });
+				}
+			}
+			stream.start(async (events) => {
+				try {
+					for (const frame of toStreamEvents(events, state)) send(frame.event, frame.data);
+				} catch {
+					// a bad event batch must not take the watch down
+				}
+			});
+
+			let settled;
+			try {
+				settled = await (await root.submit({ type: "input", content: message }, ctx)).wait(ctx);
+			} catch (error) {
+				settled = { status: "error", reason: null, detail: error instanceof Error ? error.message : String(error) };
+			}
+			if (settled.status !== "done") {
+				send("error", { error: `run ${settled.status}`, reason: settled.reason ?? null, detail: settled.detail ?? null });
+			} else if (needsCorrection(state)) {
+				send("correct", authoritative(state));
+			}
+			send("done", {});
+			await stream.stop();
+			res.end();
+			return;
 		}
 
 		// Repository operations, generalised over the two permanent lanes:
