@@ -40,20 +40,29 @@ private sealed interface CanvasState {
 }
 
 /**
- * The only screen in the app.
- *
- * It renders whatever the manifest lists, in order, and nothing else. There is no
- * navigation here and no chrome beyond a title: the canvas is the user's, and the
- * shell's job is to get out of its way.
+ * The canvas board: whatever the manifest lists, in order, and nothing else.
+ * There is no chrome here at all — the screen's title and its Refresh live in
+ * the top bar — because the canvas is the user's and the shell's job is to get
+ * out of its way.
  */
 @Composable
-fun CanvasScreen(brainUrl: String, modifier: Modifier = Modifier) {
+fun CanvasScreen(brainUrl: String, manualRefresh: Int = 0, modifier: Modifier = Modifier) {
 	var state by remember { mutableStateOf<CanvasState>(CanvasState.Loading) }
 	var reloadToken by remember { mutableStateOf(0) }
 	// One signal the tiles read: bumped for every canvas event and every manual
 	// refresh; [canvasPath] says which file moved ("" = reload everything).
 	var canvasTick by remember { mutableStateOf(0) }
 	var canvasPath by remember { mutableStateOf("") }
+
+	// The top bar's Refresh counts in from the outside; fold each bump into the
+	// internal signals the tiles and the loader both read.
+	LaunchedEffect(manualRefresh) {
+		if (manualRefresh > 0) {
+			canvasPath = ""
+			canvasTick += 1
+			reloadToken += 1
+		}
+	}
 
 	LaunchedEffect(brainUrl, reloadToken) {
 		// The brain is started alongside the UI, so the canvas has to wait for it rather
@@ -105,24 +114,7 @@ fun CanvasScreen(brainUrl: String, modifier: Modifier = Modifier) {
 		reloadToken += 1
 	}
 
-	Column(modifier = modifier.fillMaxSize()) {
-		Row(
-			modifier = Modifier
-				.fillMaxWidth()
-				.padding(start = 20.dp, end = 12.dp, top = 20.dp, bottom = 8.dp),
-			verticalAlignment = Alignment.CenterVertically,
-		) {
-			Text(
-				text = "Canvas",
-				style = MaterialTheme.typography.headlineMedium,
-				color = TextPrimary,
-				modifier = Modifier.weight(1f),
-			)
-			TextButton(onClick = { refresh() }) {
-				Text("Refresh", color = Accent, style = MaterialTheme.typography.labelSmall)
-			}
-		}
-
+	Box(modifier = modifier.fillMaxSize()) {
 		when (val current = state) {
 			CanvasState.Loading -> CanvasSkeleton()
 			is CanvasState.Unreachable -> CanvasUnreachable(current.detail) { refresh() }

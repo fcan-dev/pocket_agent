@@ -4,26 +4,17 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.spring
-import androidx.compose.animation.slideInHorizontally
-import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectHorizontalDragGestures
-import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -33,19 +24,19 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import dev.fcan.pocketagent.ui.Accent
+import dev.fcan.pocketagent.ui.BubbleChip
+import dev.fcan.pocketagent.ui.BubbleSheet
+import dev.fcan.pocketagent.ui.Background
+import dev.fcan.pocketagent.ui.ChatScreen
 import dev.fcan.pocketagent.ui.CanvasScreen
-import dev.fcan.pocketagent.ui.ChatPanel
-import dev.fcan.pocketagent.ui.Outline
+import dev.fcan.pocketagent.ui.GitScreen
 import dev.fcan.pocketagent.ui.PocketAgentTheme
-import dev.fcan.pocketagent.ui.ShapeScale
-import dev.fcan.pocketagent.ui.SidebarState
+import dev.fcan.pocketagent.ui.Screen
+import dev.fcan.pocketagent.ui.SettingsScreen
+import dev.fcan.pocketagent.ui.TopBar
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -63,47 +54,52 @@ class MainActivity : ComponentActivity() {
 }
 
 /**
- * One chat line. [thinking] is the model's private reasoning: shown in a
- * collapsible block, hidden by default, exactly like the coding agent.
- */
-data class Msg(val from: String, val text: String, val thinking: String = "")
-
-/** True when the bubble has nothing in it yet. */
-fun Msg.isEmpty() = text.isEmpty() && thinking.isEmpty()
-
-/**
- * One screen, plus a sidebar over it.
+ * The shell: four screens under one top bar — Canvas, Chat, Git, Settings —
+ * plus the quick-ask bubble that lives on the canvas.
  *
- * Material's navigation drawer is start-edge only, so the sidebar is a small
- * hand-rolled overlay instead: it enters from the trailing edge, which is what the
- * design calls for, and the canvas underneath is never recreated, so opening the chat
- * does not disturb whatever an item was doing.
+ * The conversation is one list owned here: the Chat tab and the bubble are two
+ * views of it, so a reply started in the bubble streams in the tab, and history
+ * comes from the brain, not from memory.
  */
 @Composable
 fun PocketAgentApp() {
 	val context = LocalContext.current
 	val store = remember { SettingsStore(context) }
-	val configuration = LocalConfiguration.current
-	val sidebarWidth = (configuration.screenWidthDp * 0.88f).dp
 
 	var settings by remember { mutableStateOf(store.load()) }
-	var showSettings by remember { mutableStateOf(false) }
-	var update by remember { mutableStateOf<Update?>(null) }
-	var updateBusy by remember { mutableStateOf(false) }
-	var updateNote by remember { mutableStateOf("") }
-	var messages by remember { mutableStateOf(listOf(Msg("agent", "Talk to me."))) }
+	var screen by remember { mutableStateOf(Screen.Canvas) }
+	var bubbleOpen by remember { mutableStateOf(false) }
+
+	// The conversation.
+	var messages by remember { mutableStateOf<List<Msg>>(emptyList()) }
+	var historyLoaded by remember { mutableStateOf(false) }
 	var input by remember { mutableStateOf("") }
 	var busy by remember { mutableStateOf(false) }
+
+	// Brain supervision.
 	var health by remember { mutableStateOf<Health?>(null) }
 	var startNote by remember { mutableStateOf("starting…") }
 	var logTail by remember { mutableStateOf("") }
 	var restartKey by remember { mutableStateOf(0) }
-	var dragged by remember { mutableStateOf(0f) }
+
+	// Self-update.
+	var update by remember { mutableStateOf<Update?>(null) }
+	var updateBusy by remember { mutableStateOf(false) }
+	var updateNote by remember { mutableStateOf("") }
+
+	// Canvas manual refresh (the live SSE reload is inside CanvasScreen).
+	var canvasReload by remember { mutableStateOf(0) }
+
+	// Git lanes.
 	var shellSummary by remember { mutableStateOf<RepoSummary?>(null) }
 	var canvasSummary by remember { mutableStateOf<RepoSummary?>(null) }
 	var repoTick by remember { mutableStateOf(0) }
 
-	val sidebar = remember { SidebarState() }
+	// Settings data.
+	var providers by remember { mutableStateOf<List<String>?>(null) }
+	var configJson by remember { mutableStateOf<String?>(null) }
+	var settingsTick by remember { mutableStateOf(0) }
+
 	val scope = rememberCoroutineScope()
 
 	// Attach to a brain of this build; otherwise reap any older one and start fresh.
@@ -135,6 +131,42 @@ fun PocketAgentApp() {
 		}
 	}
 
+	// The transcript survives app restarts because it lives in the brain; load it
+	// once the brain answers, and never clobber a conversation already on screen.
+	// The config comes along: send() needs to know whether the chosen provider is
+	// a local endpoint (no key required) before the user has ever opened Settings.
+	LaunchedEffect(health, historyLoaded) {
+		if (health != null && !historyLoaded) {
+			if (messages.isEmpty()) {
+				messages = runCatching { Brain.chatHistory(settings.brainUrl) }.getOrDefault(emptyList())
+			}
+			if (configJson == null) {
+				configJson = runCatching { Brain.fetchConfig(settings.brainUrl) }.getOrNull()
+			}
+			historyLoaded = true
+		}
+	}
+
+	// The lanes, polled while the Git tab is looking.
+	LaunchedEffect(screen, settings.brainUrl, repoTick) {
+		while (screen == Screen.Git) {
+			runCatching { Brain.repoStatus(settings.brainUrl, RepoTarget.Shell) }.getOrNull()
+				?.let { shellSummary = it }
+			runCatching { Brain.repoStatus(settings.brainUrl, RepoTarget.Canvas) }.getOrNull()
+				?.let { canvasSummary = it }
+			delay(4_000)
+		}
+	}
+
+	// Settings data: the provider list and the brain's config, fetched when the
+	// tab opens and re-fetched after anything the tab changed.
+	LaunchedEffect(screen, settings.brainUrl, settingsTick) {
+		if (screen == Screen.Settings) {
+			providers = runCatching { Brain.providers(settings.brainUrl) }.getOrNull()
+			configJson = runCatching { Brain.fetchConfig(settings.brainUrl) }.getOrNull()
+		}
+	}
+
 	fun send() {
 		val text = input.trim()
 		if (text.isEmpty() || busy) return
@@ -147,7 +179,9 @@ fun PocketAgentApp() {
 			if (index < messages.size) messages = messages.mapIndexed { i, m -> if (i == index) transform(m) else m }
 		}
 		scope.launch {
-			if (settings.apiKey.isBlank()) {
+			// Local endpoints need no key; built-in providers do.
+			val isLocal = settings.provider in parseEndpoints(configJson ?: "").map { slug(it.name) }
+			if (settings.apiKey.isBlank() && !isLocal) {
 				patch { if (it.isEmpty()) it.copy(text = "Add your API key in Settings first.") else it }
 			} else {
 				try {
@@ -176,143 +210,131 @@ fun PocketAgentApp() {
 		}
 	}
 
-	// Both lanes, polled while the sidebar is open. The strip is a state of the sidebar,
-	// so there is no reason to watch the repos when nobody is looking at it.
-	LaunchedEffect(settings.brainUrl, repoTick, sidebar.isOpen) {
-		while (sidebar.isOpen) {
-			runCatching { Brain.repoStatus(settings.brainUrl, RepoTarget.Shell) }.getOrNull()
-				?.let { shellSummary = it }
-			runCatching { Brain.repoStatus(settings.brainUrl, RepoTarget.Canvas) }.getOrNull()
-				?.let { canvasSummary = it }
-			delay(4_000)
-		}
-	}
-
-	BackHandler(enabled = sidebar.isOpen) { sidebar.close() }
+	// Back closes the bubble first; with the bubble gone it exits, as tabs should.
+	BackHandler(enabled = bubbleOpen) { bubbleOpen = false }
 
 	// statusBarsPadding last: the background still fills under the notification
-	// bar, only the content starts below it.
-	Box(modifier = Modifier.fillMaxSize().background(dev.fcan.pocketagent.ui.Background).statusBarsPadding()) {
-		CanvasScreen(brainUrl = settings.brainUrl)
-
-		// The handle: tap opens the sidebar, drag from the edge opens it too.
-		if (!sidebar.isOpen) {
-			val handleInteraction = remember { MutableInteractionSource() }
-			val pressed by handleInteraction.collectIsPressedAsState()
-			Box(
-				modifier = Modifier
-					.align(Alignment.CenterEnd)
-					.fillMaxHeight()
-					.width(24.dp)
-					.pointerInput(Unit) {
-						detectHorizontalDragGestures(
-							onDragEnd = {
-								if (dragged < -40f) sidebar.open()
-								dragged = 0f
-							},
-							onHorizontalDrag = { _, amount -> dragged += amount },
-						)
-					},
-				contentAlignment = Alignment.CenterEnd,
-			) {
-				Box(
-					modifier = Modifier
-						.padding(end = 6.dp)
-						// Press feedback on a control this thin cannot be a ripple; it has to be
-						// the thing itself changing. Thicker and amber while held.
-						.width(if (pressed) 8.dp else 5.dp)
-						.height(52.dp)
-						.clip(ShapeScale.pill)
-						.background(if (pressed) Accent else Outline)
-						.clickable(interactionSource = handleInteraction, indication = null) {
-							sidebar.open()
-						},
-				)
-			}
-		}
-
-		AnimatedVisibility(
-			visible = sidebar.isOpen,
-			enter = slideInHorizontally(
-				initialOffsetX = { it },
-				animationSpec = spring(dampingRatio = Spring.DampingRatioLowBouncy, stiffness = Spring.StiffnessMediumLow),
-			),
-			exit = slideOutHorizontally(
-				targetOffsetX = { it },
-				animationSpec = spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessMedium),
-			),
-			modifier = Modifier.fillMaxSize(),
-		) {
-			Box(modifier = Modifier.fillMaxSize()) {
-				// Scrim: the sidebar is dismissible by tapping away from it.
-				Box(
-					modifier = Modifier
-						.fillMaxSize()
-						.background(Color.Black.copy(alpha = 0.5f))
-						.clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {
-							sidebar.close()
-						},
-				)
-
-				ChatPanel(
-					health = health,
-					startNote = startNote,
-					logTail = logTail,
-					update = update,
-					updateBusy = updateBusy,
-					updateNote = updateNote,
-					messages = messages,
-					input = input,
-					busy = busy,
-					baseUrl = settings.brainUrl,
-					repoToken = settings.repoToken,
-					repoUrl = settings.repoUrl,
-					summaries = listOfNotNull(shellSummary, canvasSummary),
-					onRepoChanged = { repoTick += 1 },
-					onInput = { input = it },
-					onSend = { send() },
-					onRestart = {
-						BrainProcess.stop()
-						restartKey += 1
-					},
-					onInstall = {
-						updateBusy = true
-						updateNote = ""
-						scope.launch {
-							updateNote = runCatching {
-								if (!Updater.canInstall(context)) {
-									Updater.openInstallSettings(context)
-									"Allow installs from Pocket Agent, then tap Install again."
-								} else {
-									val pending = update ?: return@runCatching "Nothing to install."
-									val apk = Updater.download(context, settings.repoUrl, settings.repoToken, pending)
-									Updater.install(context, apk)
-									"Opening the installer..."
-								}
-							}.getOrElse { it.message ?: "Update failed" }
-							updateBusy = false
+	// bar, only the content starts below it. imePadding is what actually makes
+	// the content rise for the keyboard: under targetSdk 36 the manifest's
+	// adjustResize is a no-op, so the IME inset has to be consumed in the layout.
+	Box(modifier = Modifier.fillMaxSize().background(Background).statusBarsPadding().imePadding()) {
+		Column(modifier = Modifier.fillMaxSize()) {
+			TopBar(
+				selected = screen,
+				onSelect = { s ->
+					if (s != Screen.Canvas) bubbleOpen = false
+					screen = s
+				},
+				trailing = {
+					if (screen == Screen.Canvas) {
+						TextButton(onClick = { canvasReload += 1 }) {
+							Text("Refresh", color = Accent, style = MaterialTheme.typography.labelSmall)
 						}
-					},
-					onOpenSettings = { showSettings = true },
-					modifier = Modifier
-						.align(Alignment.CenterEnd)
-						.width(sidebarWidth)
-						.fillMaxHeight(),
+					}
+				},
+			)
+
+			// The canvas stays mounted under everything, the way the old sidebar
+			// sat over it: leaving a tab and coming back finds whatever a tile
+			// was doing. The other screens are opaque overlays.
+			Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+				CanvasScreen(
+					brainUrl = settings.brainUrl,
+					manualRefresh = canvasReload,
+					modifier = Modifier.fillMaxSize(),
 				)
+
+				when (screen) {
+					Screen.Canvas -> {
+						if (bubbleOpen) {
+							BubbleSheet(
+								messages = messages,
+								input = input,
+								busy = busy,
+								onInput = { input = it },
+								onSend = { send() },
+								onOpenInChat = {
+									bubbleOpen = false
+									screen = Screen.Chat
+								},
+								onDismiss = { bubbleOpen = false },
+							)
+						} else {
+							BubbleChip(
+								busy = busy,
+								onClick = { bubbleOpen = true },
+								modifier = Modifier
+									.align(Alignment.BottomCenter)
+									.padding(bottom = 24.dp),
+							)
+						}
+					}
+
+					Screen.Chat ->
+						ChatScreen(
+							messages = messages,
+							input = input,
+							busy = busy,
+							onInput = { input = it },
+							onSend = { send() },
+							modifier = Modifier.fillMaxSize().background(Background),
+						)
+
+					Screen.Git ->
+						GitScreen(
+							baseUrl = settings.brainUrl,
+							repoUrl = settings.repoUrl,
+							repoToken = settings.repoToken,
+							shell = shellSummary,
+							canvas = canvasSummary,
+							onRepoChanged = { repoTick += 1 },
+							onOpenSettings = { screen = Screen.Settings },
+							modifier = Modifier.fillMaxSize().background(Background),
+						)
+
+					Screen.Settings ->
+						SettingsScreen(
+							settings = settings,
+							baseUrl = settings.brainUrl,
+							providers = providers,
+							configJson = configJson,
+							health = health,
+							startNote = startNote,
+							logTail = logTail,
+							update = update,
+							updateBusy = updateBusy,
+							updateNote = updateNote,
+							onSaveSettings = { updated ->
+								store.save(updated)
+								settings = updated
+							},
+							onConfigChanged = { settingsTick += 1 },
+							onRestart = {
+								BrainProcess.stop()
+								restartKey += 1
+							},
+							onInstall = {
+								updateBusy = true
+								updateNote = ""
+								scope.launch {
+									updateNote = runCatching {
+										if (!Updater.canInstall(context)) {
+											Updater.openInstallSettings(context)
+											"Allow installs from Pocket Agent, then tap Install again."
+										} else {
+											val pending = update ?: return@runCatching "Nothing to install."
+											val apk = Updater.download(context, settings.repoUrl, settings.repoToken, pending)
+											Updater.install(context, apk)
+											"Opening the installer..."
+										}
+									}.getOrElse { it.message ?: "Update failed" }
+									updateBusy = false
+								}
+							},
+							modifier = Modifier.fillMaxSize().background(Background),
+						)
+				}
 			}
 		}
-	}
-
-	if (showSettings) {
-		SettingsDialog(
-			initial = settings,
-			baseUrl = settings.brainUrl,
-			onDismiss = { showSettings = false },
-			onSave = { updated ->
-				store.save(updated)
-				settings = updated
-				showSettings = false
-			},
-		)
 	}
 }

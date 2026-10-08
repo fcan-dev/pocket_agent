@@ -23,7 +23,6 @@ data class Health(
 	val build: String,
 )
 
-data class RepoStatus(val cloned: Boolean, val branch: String?, val files: List<RepoFile>)
 /** Talks to the brain running on the phone at [Settings.brainUrl]. */
 object Brain {
 	private fun open(url: String, method: String, readTimeoutMs: Int): HttpURLConnection =
@@ -193,7 +192,8 @@ object Brain {
 	suspend fun saveSystemPrompt(baseUrl: String, prompt: String): String =
 		call(baseUrl, "/config", "POST", JSONObject().put("systemPrompt", prompt))
 
-	suspend fun repoStatus(baseUrl: String, target: RepoTarget): RepoSummary {		val json = JSONObject(call(baseUrl, "/repo/${target.slug}/status", "GET"))
+	suspend fun repoStatus(baseUrl: String, target: RepoTarget): RepoSummary {
+		val json = JSONObject(call(baseUrl, "/repo/${target.slug}/status", "GET"))
 		val files = json.optJSONArray("files") ?: JSONArray()
 		return RepoSummary(
 			target = target,
@@ -204,8 +204,36 @@ object Brain {
 				val file = files.getJSONObject(index)
 				RepoFile(file.optString("path"), file.optString("state"))
 			},
+			ahead = json.optInt("ahead", 0),
 		)
 	}
+
+	/** The committed transcript, for the Chat screen at launch. */
+	suspend fun chatHistory(baseUrl: String): List<Msg> =
+		parseHistory(call(baseUrl, "/chat/history", "GET", null, 10_000))
+
+	/** Model ids a provider offers; null when the brain does not answer. */
+	suspend fun models(baseUrl: String, provider: String): List<String>? {
+		val json = runCatching {
+			JSONObject(call(baseUrl, "/models?provider=${java.net.URLEncoder.encode(provider, "UTF-8")}", "GET", null, 15_000))
+		}.getOrNull() ?: return null
+		val arr = json.optJSONArray("models") ?: return null
+		return (0 until arr.length()).map { arr.getString(it) }
+	}
+
+	/** Probes an endpoint's model list; throws when it cannot be reached. */
+	suspend fun probeEndpoint(baseUrl: String, endpointUrl: String): List<String> {
+		val json = JSONObject(call(baseUrl, "/endpoints/probe", "POST", JSONObject().put("baseUrl", endpointUrl), 15_000))
+		val arr = json.getJSONArray("models")
+		return (0 until arr.length()).map { arr.getString(it) }
+	}
+
+	suspend fun saveConfig(baseUrl: String, body: JSONObject): String =
+		call(baseUrl, "/config", "POST", body, 15_000)
+
+	/** The brain's config, raw: endpoints and the prompt preview live here. */
+	suspend fun fetchConfig(baseUrl: String): String =
+		call(baseUrl, "/config", "GET", null, 10_000)
 
 	suspend fun repoDiff(baseUrl: String, target: RepoTarget): String =
 		call(baseUrl, "/repo/${target.slug}/diff", "GET", null, 60_000)

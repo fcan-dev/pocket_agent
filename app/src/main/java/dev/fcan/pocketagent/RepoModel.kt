@@ -14,22 +14,34 @@ enum class RepoTarget(val slug: String, val triggersBuild: Boolean) {
 
 data class RepoFile(val path: String, val state: String)
 
+/**
+ * One lane's state at a moment: the dirty working tree and the commits the remote
+ * does not have yet.
+ *
+ * Those are different things, and the app must keep them apart: after a commit the
+ * working tree is clean, but the commits are still unpushed, and the push must
+ * remain reachable. ([ahead] is counted by the brain; zero when the lane is not a
+ * repo.)
+ */
 data class RepoSummary(
 	val target: RepoTarget,
 	val cloned: Boolean,
 	val branch: String?,
 	val hasRemote: Boolean,
 	val files: List<RepoFile>,
-)
+	val ahead: Int,
+) {
+	/** Working-tree changes that can be committed. */
+	val isDirty: Boolean get() = cloned && files.isNotEmpty()
 
-/**
- * The strip exists only when there is something to push.
- *
- * Push is a state of the sidebar rather than a screen, so this is the whole rule for
- * when it appears: a repo that was never cloned has nothing to show, and a clean repo
- * has nothing to say.
- */
-fun pushStripVisible(summary: RepoSummary): Boolean = summary.cloned && summary.files.isNotEmpty()
+	/** Commits that exist locally but not on the remote. */
+	val hasUnpushed: Boolean get() = cloned && ahead > 0
 
-/** A canvas with no remote is still a working repo; it just has nowhere to push yet. */
-fun canPush(summary: RepoSummary): Boolean = summary.hasRemote
+	/** Cloned, and nothing to commit or push: the card says "Up to date". */
+	val isClean: Boolean get() = cloned && !isDirty && !hasUnpushed
+
+	val canCommit: Boolean get() = isDirty
+
+	/** Pushing moves committed work; uncommitted files are not pushable. */
+	val canPush: Boolean get() = hasRemote && ahead > 0
+}

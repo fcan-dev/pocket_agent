@@ -26,7 +26,7 @@ private GitHub repo (this repo)
 
 | Path | What |
 |---|---|
-| `app/` | The Android app (Kotlin + Jetpack Compose). Chat + endpoint picker + brain supervision. |
+| `app/` | The Android app (Kotlin + Jetpack Compose). Four screens — Canvas, Chat, Git, Settings — plus the quick-ask bubble. |
 | `app/src/main/assets/brain/` | The JS the bundled Node runs on launch. |
 | `brain/` | The full pi-durable brain (reference / Termux path). |
 | `tools/prepare-node.sh` | Vendors Node + libs into `app/src/main/jniLibs/` before the build. |
@@ -35,7 +35,12 @@ private GitHub repo (this repo)
 ## Status — barebones v0
 
 - [x] Android app builds and installs from GitHub Actions
-- [x] Chat screen + endpoint picker (provider / model / API key)
+- [x] **Four screens under one top bar** — Canvas, Chat, Git, Settings (gear) — with the canvas mounted under all of them
+- [x] **Quick-ask bubble** on the canvas: a floating composer opens the conversation as a sheet, promotable to the Chat tab (one conversation, two views, history from the brain's session)
+- [x] **Local LLM endpoints** (OpenAI-compatible — llama.cpp `server`): add name + base URL in Settings → Endpoint, models probed from `/v1/models`, registered by the brain as chat-completions providers
+- [x] **System prompt shown and editable** in Settings → Prompt — the actual assembled prompt, with the device-fact sections locked
+- [x] **Git screen**: both lanes always visible; dirty work, unpushed commits, clone and push are separate states
+- [x] Endpoint picker (provider / model / API key) with local endpoints under a divider
 - [x] pi-durable brain with durable storage (SQLite) and crash resume
 - [x] **The APK carries its own Node 24 runtime — no Termux** (verified on an Android arm64 device: `/health` from the bundled Node)
 - [x] App launches and supervises the brain, with live status + a visible log
@@ -85,9 +90,9 @@ signing key (see `.github/workflows/android.yml`).
 The agent's working directory (`filesDir/workspace`) is a git clone of this repo, so "change yourself"
 is just editing files there. The loop:
 
-1. Chat with the agent; it uses `read`/`write`/`edit`/`bash` to change the working copy.
-2. Tap **Changes** to see the diff. Nothing is committed without you.
-3. **Commit**, then **Push**. GitHub Actions builds a new APK; install it as an update.
+1. Chat with the agent (Chat tab, or the bubble on the canvas); it uses `read`/`write`/`edit`/`bash` to change the working copy.
+2. Open the **Git** screen to see the diff. Nothing is committed without you.
+3. **Commit**, then **Push** (unpushed commits stay visible until they're pushed). GitHub Actions builds a new APK; install it as an update.
 
 Git runs in-process via isomorphic-git (`brain/git.mjs`), so Android needs no git binary. The
 `bash` tool uses `/system/bin/sh`, since Android ships no bash. `GET /selftest` verifies the

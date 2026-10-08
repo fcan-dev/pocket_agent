@@ -33,8 +33,13 @@ class TokensTest {
 	}
 
 	@Test
-	fun `one amber accent, and it is amber`() {
-		assertEquals(Color(0xFFE8A33D), Accent)
+	fun `one accent, and it is the agreed steel blue`() {
+		assertEquals(Color(0xFF4F8EB3), Accent)
+	}
+
+	@Test
+	fun `the accent foreground is dark, for text on filled accents`() {
+		assertTrue("onAccent must be darker than the accent", luminance(OnAccent) < luminance(Accent))
 	}
 
 	@Test

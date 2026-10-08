@@ -19,7 +19,8 @@ import androidx.compose.ui.unit.sp
 // wrong. Every foreground/background pair below is asserted to pass WCAG AA in
 // TokensTest, so a future palette change cannot quietly ship unreadable text.
 
-// Graphite ramp. Cool neutrals, no warm cast, so the amber reads as the only warm thing.
+// Graphite ramp. Cool neutrals throughout, so the accent reads as the one
+// deliberate colour on screen.
 val Background = Color(0xFF0E0F11)
 val SurfaceColor = Color(0xFF16181B)
 val CardSurface = Color(0xFF1D1F24)
@@ -32,8 +33,10 @@ val TextMuted = Color(0xFF9AA0A8)
 val TextFaint = Color(0xFF7C838D)
 
 // One accent, used identically everywhere it appears.
-val Accent = Color(0xFFE8A33D)
-val OnAccent = Color(0xFF1A1206)
+val Accent = Color(0xFF4F8EB3)
+// Dark, not light: filled accents carry body-sized text, so the foreground
+// has to clear 4.5:1 against the mid-brightness blue.
+val OnAccent = Color(0xFF0E1114)
 
 val Danger = Color(0xFFE5484D)
 
