@@ -104,15 +104,9 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          APK="app/build/outputs/apk/debug/app-debug.apk"
-          cp "$APK" pocket-agent.apk
-          # Clients <= 0.7.1 read the versionCode from an asset named
-          # pocket-agent-<versionCode>.apk. Ship that copy too until every device is
-          # on 0.7.2+, then drop LEGACY and its argument below.
-          LEGACY="pocket-agent-${{ github.run_number }}.apk"
-          cp "$APK" "$LEGACY"
+          cp app/build/outputs/apk/debug/app-debug.apk pocket-agent.apk
           gh release delete latest --yes --cleanup-tag 2>/dev/null || true
-          gh release create latest pocket-agent.apk "$LEGACY" \
+          gh release create latest pocket-agent.apk \
             --title "Latest build" \
             --notes "Automated build ${{ github.run_number }} from ${GITHUB_SHA:0:7}." \
             --prerelease
