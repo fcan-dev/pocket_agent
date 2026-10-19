@@ -19,7 +19,7 @@ DEBS=(
 	"pool/main/o/openssl/openssl_1:3.6.5_aarch64.deb"
 	"pool/main/c/c-ares/c-ares_1.34.8_aarch64.deb"
 	"pool/main/libi/libicu/libicu_78.3_aarch64.deb"
-	"pool/main/libs/libsqlite/libsqlite_3.53.4_aarch64.deb"
+	"pool/main/libs/libsqlite/libsqlite_3.54.1_aarch64.deb"
 	"pool/main/z/zlib/zlib_1.3.2_aarch64.deb"
 )
 
@@ -46,7 +46,7 @@ copy "$P/libc++/data/data/com.termux/files/usr/lib/libc++_shared.so"            
 copy "$P/c-ares/data/data/com.termux/files/usr/lib/libcares.so"                           libcares.so
 copy "$P/openssl/data/data/com.termux/files/usr/lib/libcrypto.so.3"                       libcrypto.so
 copy "$P/openssl/data/data/com.termux/files/usr/lib/libssl.so.3"                          libssl.so
-copy "$P/libsqlite/data/data/com.termux/files/usr/lib/libsqlite3.so.3.53.4"               libsqlite3.so
+copy "$P/libsqlite/data/data/com.termux/files/usr/lib/libsqlite3.so.3.54.1"               libsqlite3.so
 copy "$P/zlib/data/data/com.termux/files/usr/lib/libz.so.1.3.2"                           libz.so
 copy "$P/libicu/data/data/com.termux/files/usr/lib/libicui18n.so.78.3"                    libicui18n.so
 copy "$P/libicu/data/data/com.termux/files/usr/lib/libicuuc.so.78.3"                      libicuuc.so
