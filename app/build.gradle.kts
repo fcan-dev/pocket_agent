@@ -22,7 +22,7 @@ android {
 		// Monotonic so the package installer accepts each new build as an update.
 		versionCode = System.getenv("VERSION_CODE")?.toIntOrNull() ?: 1
 		// The human-facing version. CI can override it, which a tagged release does.
-		versionName = System.getenv("VERSION_NAME")?.takeIf { it.isNotBlank() } ?: "0.7.5"
+		versionName = System.getenv("VERSION_NAME")?.takeIf { it.isNotBlank() } ?: "0.6.0"
 	}
 
 	signingConfigs {
