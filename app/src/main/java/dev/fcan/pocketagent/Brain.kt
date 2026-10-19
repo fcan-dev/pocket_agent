@@ -135,40 +135,12 @@ object Brain {
 		}
 	}
 
-	/**
-	 * Subscribes to canvas reload events. [onEvent] receives the changed path
-	 * relative to the canvas root. Returns when the stream closes (for example
-	 * when the brain restarts); the caller reconnects.
-	 */
-	suspend fun canvasEvents(baseUrl: String, onEvent: (path: String) -> Unit) {
-		withContext(Dispatchers.IO) {
-			val conn = open("${baseUrl.trimEnd('/')}/canvas/events", "GET", 0)
-			try {
-				val parser = SseParser()
-				val reader = conn.inputStream.bufferedReader()
-				while (true) {
-					val line = reader.readLine() ?: break
-					parser.feed(line)?.let { event ->
-						if (event.name == "reload") onEvent(event.data.optString("path"))
-					}
-				}
-			} finally {
-				conn.disconnect()
-			}
-		}
-	}
-
 	/** The providers this brain build knows, or null when the brain does not answer. */
 	suspend fun providers(baseUrl: String): List<String>? {
 		val json = runCatching { JSONObject(call(baseUrl, "/providers", "GET", null, 8_000)) }.getOrNull() ?: return null
 		val arr = json.optJSONArray("providers") ?: return null
 		return (0 until arr.length()).map { arr.getString(it) }
 	}
-
-	suspend fun canvasItems(baseUrl: String): List<CanvasItem> =		// A canvas that cannot read its manifest still draws: the empty state is a
-		// better answer than an exception on the only screen in the app.
-		runCatching { parseItems(call(baseUrl, "/canvas/manifest.json", "GET", null, 8_000)) }
-			.getOrDefault(emptyList())
 
 	/** The user's system prompt, as the brain currently has it. */
 	suspend fun fetchSystemPrompt(baseUrl: String): String =

@@ -21,9 +21,6 @@ object BrainProcess {
 	/** The agent's working directory. Once a repo is cloned, this is the repo root. */
 	fun workspaceDir(context: Context) = File(context.filesDir, "workspace").apply { mkdirs() }
 
-	/** The hot layer: everything on the canvas. Held directly under files/ so it sits
-	 * beside the brain rather than inside it, and survives replacing the brain build. */
-	fun canvasDir(context: Context) = File(context.filesDir, "canvas").apply { mkdirs() }
 	private fun logFile(context: Context) = File(dataDir(context), "brain.log")
 	private fun pidFile(context: Context) = File(dataDir(context), "brain.pid")
 
@@ -50,7 +47,7 @@ object BrainProcess {
 		copyAssetTree(context, "brain", target)
 	}
 
-	/** Copies an asset directory recursively, so subdirectories like starter/ ship too. */
+	/** Copies an asset directory recursively. */
 	private fun copyAssetTree(context: Context, assetPath: String, target: File) {
 		target.mkdirs()
 		for (name in context.assets.list(assetPath).orEmpty()) {
@@ -105,7 +102,6 @@ object BrainProcess {
 			pb.environment()["LD_LIBRARY_PATH"] = nativeDir(context).absolutePath
 			pb.environment()["PORT"] = PORT.toString()
 			pb.environment()["WORKSPACE"] = workspaceDir(context).absolutePath
-			pb.environment()["CANVAS_DIR"] = canvasDir(context).absolutePath
 			pb.environment()["BRAIN_BUILD"] = currentBuild(context)
 			// Android has no bash; use the system shell for the agent's bash tool.
 			pb.environment()["SHELL_PATH"] = "/system/bin/sh"

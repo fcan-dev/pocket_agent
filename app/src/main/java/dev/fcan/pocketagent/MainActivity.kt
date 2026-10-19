@@ -2,7 +2,6 @@ package dev.fcan.pocketagent
 
 import android.os.Bundle
 import androidx.activity.ComponentActivity
-import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
@@ -10,11 +9,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.imePadding
-import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -22,16 +17,10 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.unit.dp
-import dev.fcan.pocketagent.ui.Accent
-import dev.fcan.pocketagent.ui.BubbleChip
-import dev.fcan.pocketagent.ui.BubbleSheet
 import dev.fcan.pocketagent.ui.Background
 import dev.fcan.pocketagent.ui.ChatScreen
-import dev.fcan.pocketagent.ui.CanvasScreen
 import dev.fcan.pocketagent.ui.GitScreen
 import dev.fcan.pocketagent.ui.PocketAgentTheme
 import dev.fcan.pocketagent.ui.Screen
@@ -54,12 +43,11 @@ class MainActivity : ComponentActivity() {
 }
 
 /**
- * The shell: four screens under one top bar — Canvas, Chat, Git, Settings —
- * plus the quick-ask bubble that lives on the canvas.
+ * The shell: Chat, Git, and Settings under one top bar.
  *
- * The conversation is one list owned here: the Chat tab and the bubble are two
- * views of it, so a reply started in the bubble streams in the tab, and history
- * comes from the brain, not from memory.
+ * Chat is where the agent edits its own source. Git is where that change is
+ * reviewed, committed, and pushed. Settings is where a finished GitHub Actions
+ * build is installed. The conversation lives in the brain, so it survives a restart.
  */
 @Composable
 fun PocketAgentApp() {
@@ -67,8 +55,7 @@ fun PocketAgentApp() {
 	val store = remember { SettingsStore(context) }
 
 	var settings by remember { mutableStateOf(store.load()) }
-	var screen by remember { mutableStateOf(Screen.Canvas) }
-	var bubbleOpen by remember { mutableStateOf(false) }
+	var screen by remember { mutableStateOf(Screen.Chat) }
 
 	// The conversation.
 	var parts by remember { mutableStateOf<List<Part>>(emptyList()) }
@@ -89,12 +76,8 @@ fun PocketAgentApp() {
 	var updateBusy by remember { mutableStateOf(false) }
 	var updateNote by remember { mutableStateOf("") }
 
-	// Canvas manual refresh (the live SSE reload is inside CanvasScreen).
-	var canvasReload by remember { mutableStateOf(0) }
-
-	// Git lanes.
+	// The working copy, polled while the Git tab is looking.
 	var shellSummary by remember { mutableStateOf<RepoSummary?>(null) }
-	var canvasSummary by remember { mutableStateOf<RepoSummary?>(null) }
 	var repoTick by remember { mutableStateOf(0) }
 
 	// Settings data.
@@ -149,13 +132,10 @@ fun PocketAgentApp() {
 		}
 	}
 
-	// The lanes, polled while the Git tab is looking.
 	LaunchedEffect(screen, settings.brainUrl, repoTick) {
 		while (screen == Screen.Git) {
 			runCatching { Brain.repoStatus(settings.brainUrl, RepoTarget.Shell) }.getOrNull()
 				?.let { shellSummary = it }
-			runCatching { Brain.repoStatus(settings.brainUrl, RepoTarget.Canvas) }.getOrNull()
-				?.let { canvasSummary = it }
 			delay(4_000)
 		}
 	}
@@ -218,67 +198,16 @@ fun PocketAgentApp() {
 		scope.launch { if (runCatching { Brain.abortChat(settings.brainUrl) }.isFailure) stopping = false }
 	}
 
-	// Back closes the bubble first; with the bubble gone it exits, as tabs should.
-	BackHandler(enabled = bubbleOpen) { bubbleOpen = false }
-
 	// statusBarsPadding last: the background still fills under the notification
 	// bar, only the content starts below it. imePadding is what actually makes
 	// the content rise for the keyboard: under targetSdk 36 the manifest's
 	// adjustResize is a no-op, so the IME inset has to be consumed in the layout.
 	Box(modifier = Modifier.fillMaxSize().background(Background).statusBarsPadding().imePadding()) {
 		Column(modifier = Modifier.fillMaxSize()) {
-			TopBar(
-				selected = screen,
-				onSelect = { s ->
-					if (s != Screen.Canvas) bubbleOpen = false
-					screen = s
-				},
-				trailing = {
-					if (screen == Screen.Canvas) {
-						TextButton(onClick = { canvasReload += 1 }) {
-							Text("Refresh", color = Accent, style = MaterialTheme.typography.labelSmall)
-						}
-					}
-				},
-			)
+			TopBar(selected = screen, onSelect = { screen = it })
 
-			// The canvas stays mounted under everything, the way the old sidebar
-			// sat over it: leaving a tab and coming back finds whatever a tile
-			// was doing. The other screens are opaque overlays.
 			Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
-				CanvasScreen(
-					brainUrl = settings.brainUrl,
-					manualRefresh = canvasReload,
-					modifier = Modifier.fillMaxSize(),
-				)
-
 				when (screen) {
-					Screen.Canvas -> {
-						if (bubbleOpen) {
-							BubbleSheet(
-								parts = parts,
-								input = input,
-								busy = busy,
-								onInput = { input = it },
-								onSend = { send() },
-								onStop = { stop() },
-								onOpenInChat = {
-									bubbleOpen = false
-									screen = Screen.Chat
-								},
-								onDismiss = { bubbleOpen = false },
-							)
-						} else {
-							BubbleChip(
-								busy = busy,
-								onClick = { bubbleOpen = true },
-								modifier = Modifier
-									.align(Alignment.BottomCenter)
-									.padding(bottom = 24.dp),
-							)
-						}
-					}
-
 					Screen.Chat ->
 						ChatScreen(
 							parts = parts,
@@ -296,7 +225,6 @@ fun PocketAgentApp() {
 							repoUrl = settings.repoUrl,
 							repoToken = settings.repoToken,
 							shell = shellSummary,
-							canvas = canvasSummary,
 							onRepoChanged = { repoTick += 1 },
 							onOpenSettings = { screen = Screen.Settings },
 							modifier = Modifier.fillMaxSize().background(Background),

@@ -54,10 +54,7 @@ fun ChatScreen(
 	}
 }
 
-/**
- * The composer, shared by the Chat screen and the canvas bubble: the same field,
- * the same send rule, in both places.
- */
+/** The composer at the bottom of the Chat screen. */
 @Composable
 fun Composer(
 	input: String,

@@ -26,7 +26,7 @@ private GitHub repo (this repo)
 
 | Path | What |
 |---|---|
-| `app/` | The Android app (Kotlin + Jetpack Compose). Four screens — Canvas, Chat, Git, Settings — plus the quick-ask bubble. |
+| `app/` | The Android app (Kotlin + Jetpack Compose). Three screens — Chat, Git, Settings. |
 | `app/src/main/assets/brain/` | The JS the bundled Node runs on launch. |
 | `brain/` | The full pi-durable brain (reference / Termux path). |
 | `tools/prepare-node.sh` | Vendors Node + libs into `app/src/main/jniLibs/` before the build. |
@@ -35,11 +35,10 @@ private GitHub repo (this repo)
 ## Status — barebones v0
 
 - [x] Android app builds and installs from GitHub Actions
-- [x] **Four screens under one top bar** — Canvas, Chat, Git, Settings (gear) — with the canvas mounted under all of them
-- [x] **Quick-ask bubble** on the canvas: a floating composer opens the conversation as a sheet, promotable to the Chat tab (one conversation, two views, history from the brain's session)
+- [x] **Three screens under one top bar** — Chat, Git, Settings (gear)
 - [x] **Local LLM endpoints** (OpenAI-compatible — llama.cpp `server`): add name + base URL in Settings → Endpoint, models probed from `/v1/models`, registered by the brain as chat-completions providers
 - [x] **System prompt shown and editable** in Settings → Prompt — the actual assembled prompt, with the device-fact sections locked
-- [x] **Git screen**: both lanes always visible; dirty work, unpushed commits, clone and push are separate states
+- [x] **Git screen**: dirty work, unpushed commits, clone and push are separate states; a push starts the GitHub Actions build
 - [x] Endpoint picker (provider / model / API key) with local endpoints under a divider
 - [x] pi-durable brain with durable storage (SQLite) and crash resume
 - [x] **The APK carries its own Node 24 runtime — no Termux** (verified on an Android arm64 device: `/health` from the bundled Node)
@@ -51,8 +50,6 @@ private GitHub repo (this repo)
 - [x] **In-app updates** — CI publishes a rolling `latest` release and the app installs it itself
 - [x] Provider dropdown instead of a free-text field (list served by the brain's `GET /providers`)
 - [x] **Streaming chat** — the reply fills in as the model speaks (`POST /chat/stream`, deltas from pi-durable's event watch), with the model's thinking in a collapsible block, hidden by default
-- [x] **Live canvas** — the brain's SSE reload channel reaches the app: a changed widget reloads in place, a changed manifest re-lays the grid, plus a manual Refresh
-- [ ] Let the agent rebuild/reload on-device instead of waiting for CI
 
 ## How the bundled Node works
 
@@ -90,7 +87,7 @@ signing key (see `.github/workflows/android.yml`).
 The agent's working directory (`filesDir/workspace`) is a git clone of this repo, so "change yourself"
 is just editing files there. The loop:
 
-1. Chat with the agent (Chat tab, or the bubble on the canvas); it uses `read`/`write`/`edit`/`bash` to change the working copy.
+1. Chat with the agent; it uses `read`/`write`/`edit`/`bash` to change the working copy.
 2. Open the **Git** screen to see the diff. Nothing is committed without you.
 3. **Commit**, then **Push** (unpushed commits stay visible until they're pushed). GitHub Actions builds a new APK; install it as an update.
 
@@ -122,9 +119,9 @@ Or just push — GitHub Actions does both and uploads the APK as an artifact.
 
 ## Design notes
 
-- **Two speeds of self-change.** Flows (tools, prompts) hot-swap live via pi-durable's extension
-  registry — no rebuild. The app itself changes through the push → Actions → install loop. Both live
-  in this one repo so the agent can touch either.
+- **One path for a change.** The agent edits this repo. You review, commit, and push. GitHub Actions
+  builds an APK, and the app offers the install. Prompt text can still be rewritten in Settings
+  without a rebuild.
 - **Git is the safety net.** Every change is a diff you approve before it lands. "It broke itself" is
   one revert away.
 - **Experimental dependency.** pi-durable is experimental and its API changes between releases.

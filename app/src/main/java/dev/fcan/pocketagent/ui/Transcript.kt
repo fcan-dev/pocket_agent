@@ -45,9 +45,7 @@ import dev.fcan.pocketagent.ToolPart
 import dev.fcan.pocketagent.YouPart
 
 /**
- * The transcript, rendered from the ordered parts the brain sends. One renderer
- * serves the Chat tab and the canvas bubble, so a conversation promoted from one
- * to the other looks exactly the same.
+ * The transcript, rendered from the ordered parts the brain sends.
  *
  * Assistant text is printed plainly (no bubble), thinking and tools are
  * subordinate cards: the shape pi TUI uses, adapted to a phone.

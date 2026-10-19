@@ -67,14 +67,8 @@ class RepoModelTest {
 	}
 
 	@Test
-	fun `shell builds an apk and canvas does not`() {
+	fun `pushing the shell builds an apk`() {
 		assertTrue(RepoTarget.Shell.triggersBuild)
-		assertFalse(RepoTarget.Canvas.triggersBuild)
-	}
-
-	@Test
-	fun `targets map to the brain's route slugs`() {
 		assertEquals("shell", RepoTarget.Shell.slug)
-		assertEquals("canvas", RepoTarget.Canvas.slug)
 	}
 }

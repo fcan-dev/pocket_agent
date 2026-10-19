@@ -6,7 +6,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * The brain streams both the chat and the canvas reloads as SSE. This parser is
+ * The brain streams chat as SSE. This parser is
  * the only thing standing between a text stream and the UI, so the frame rules
  * are pinned here: `event:` then `data:` then a blank line, comments ignored.
  */

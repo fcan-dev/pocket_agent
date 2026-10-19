@@ -1,10 +1,11 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { createServer } from "node:http";
-import { mkdtemp } from "node:fs/promises";
+import { mkdtemp, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test, { after, before } from "node:test";
+import { init } from "../git.mjs";
 
 // The custom-endpoint path, end to end: a fake OpenAI-compatible model server
 // (the shape llama.cpp's `server` serves) plus a real brain pointed at it.
@@ -14,6 +15,7 @@ let fake;
 const brainPort = 8841;
 const base = `http://127.0.0.1:${brainPort}`;
 let fakeBase;
+let workspace;
 
 function sseChunk(res, id, delta, finishReason = null) {
 	res.write(
@@ -50,8 +52,8 @@ before(async () => {
 	fakeBase = `http://127.0.0.1:${fake.address().port}/v1`;
 
 	const brainDir = await mkdtemp(join(tmpdir(), "endpoints-brain-"));
-	const workspace = await mkdtemp(join(tmpdir(), "endpoints-ws-"));
-	const canvas = await mkdtemp(join(tmpdir(), "endpoints-canvas-"));
+	workspace = await mkdtemp(join(tmpdir(), "endpoints-ws-"));
+	await init({ dir: workspace, branch: "main" });
 	brain = spawn(process.execPath, ["server.mjs"], {
 		cwd: new URL("..", import.meta.url).pathname,
 		env: {
@@ -59,7 +61,6 @@ before(async () => {
 			PORT: String(brainPort),
 			BRAIN_DIR: brainDir,
 			WORKSPACE: workspace,
-			CANVAS_DIR: canvas,
 		},
 		stdio: "ignore",
 	});
@@ -160,7 +161,7 @@ test("prompt preview teaches how to work on this app", async () => {
 	assert.equal(how.locked, true, "the how-to-work section must not be editable away");
 	assert.match(how.text, /working copy/i);
 	assert.match(how.text, /never re-clone|start (the task )?over/i);
-	assert.match(how.text, /canvas/i);
+	assert.match(how.text, /GitHub Actions/);
 	assert.match(how.text, /commit/i);
 });
 
@@ -170,17 +171,13 @@ test("prompt preview shows the custom prompt once set", async () => {
 	assert.equal(body.promptPreview[0].text, "Be brief.");
 });
 
-test("config exposes the canvas remote for the repo tab", async () => {
-	const body = await (await fetch(`${base}/config`)).json();
-	assert.equal(typeof body.canvasUrl, "string");
-	assert.equal(typeof body.canvasToken, "string");
-});
-
 test("repo status reports the unpushed commit count", async () => {
-	await postJson("/repo/canvas/commit", { message: "first" });
-	let body = await (await fetch(`${base}/repo/canvas/status`)).json();
+	await writeFile(join(workspace, "a.txt"), "a");
+	await postJson("/repo/shell/commit", { message: "first" });
+	let body = await (await fetch(`${base}/repo/shell/status`)).json();
 	assert.equal(body.ahead, 1);
-	await postJson("/repo/canvas/commit", { message: "second" });
-	body = await (await fetch(`${base}/repo/canvas/status`)).json();
+	await writeFile(join(workspace, "b.txt"), "b");
+	await postJson("/repo/shell/commit", { message: "second" });
+	body = await (await fetch(`${base}/repo/shell/status`)).json();
 	assert.equal(body.ahead, 2);
 });

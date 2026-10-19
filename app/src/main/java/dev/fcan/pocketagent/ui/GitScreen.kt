@@ -38,11 +38,11 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 /**
- * The two permanent lanes, as a screen rather than a strip that comes and goes.
+ * The working copy, as a screen.
  *
- * Every lane always shows a designed state: not cloned, dirty, unpushed, or
- * clean. A commit no longer makes the push disappear — unpushed commits are
- * their own state, counted by the brain.
+ * It always shows a designed state: not cloned, dirty, unpushed, or clean.
+ * A commit no longer makes the push disappear — unpushed commits are their own
+ * state, counted by the brain. Pushing starts the GitHub Actions build.
  */
 @Composable
 fun GitScreen(
@@ -50,7 +50,6 @@ fun GitScreen(
 	repoUrl: String,
 	repoToken: String,
 	shell: RepoSummary?,
-	canvas: RepoSummary?,
 	onRepoChanged: () -> Unit,
 	onOpenSettings: () -> Unit,
 	modifier: Modifier = Modifier,
@@ -64,20 +63,6 @@ fun GitScreen(
 	) {
 		LaneCard(
 			summary = shell,
-			title = "Shell",
-			subtitle = "Its own source · pushing builds an APK",
-			isShell = true,
-			baseUrl = baseUrl,
-			repoUrl = repoUrl,
-			token = repoToken,
-			onChanged = onRepoChanged,
-			onOpenSettings = onOpenSettings,
-		)
-		LaneCard(
-			summary = canvas,
-			title = "Canvas",
-			subtitle = "The widgets · pushing is backup only",
-			isShell = false,
 			baseUrl = baseUrl,
 			repoUrl = repoUrl,
 			token = repoToken,
@@ -90,9 +75,6 @@ fun GitScreen(
 @Composable
 private fun LaneCard(
 	summary: RepoSummary?,
-	title: String,
-	subtitle: String,
-	isShell: Boolean,
 	baseUrl: String,
 	repoUrl: String,
 	token: String,
@@ -118,7 +100,7 @@ private fun LaneCard(
 	// Watch the run for a pushed commit. Stops on a terminal state, and gives up
 	// after fifteen minutes so a run that never appears cannot poll forever.
 	LaunchedEffect(pushedSha) {
-		if (pushedSha.isBlank() || !isShell) return@LaunchedEffect
+		if (pushedSha.isBlank()) return@LaunchedEffect
 		val deadline = System.currentTimeMillis() + 15 * 60_000
 		while (System.currentTimeMillis() < deadline) {
 			val status = fetchBuildStatus(repoUrl, token, pushedSha)
@@ -138,9 +120,9 @@ private fun LaneCard(
 	) {
 		Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
 			Column(modifier = Modifier.weight(1f)) {
-				Text(text = title, style = MaterialTheme.typography.titleMedium, color = TextPrimary)
+				Text(text = "Source", style = MaterialTheme.typography.titleMedium, color = TextPrimary)
 				Text(
-					text = subtitle,
+					text = "Pushing builds an APK",
 					style = MaterialTheme.typography.labelSmall,
 					color = TextFaint,
 				)
@@ -167,40 +149,32 @@ private fun LaneCard(
 		if (summary == null) {
 			Text("Waiting for the brain…", style = MaterialTheme.typography.labelLarge, color = TextFaint)
 		} else if (!summary.cloned) {
-			if (isShell) {
-				Text(
-					text = "The agent's own source is not cloned yet.",
-					style = MaterialTheme.typography.labelLarge,
-					color = TextMuted,
-				)
-				Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-					Button(
-						enabled = !busy && repoUrl.isNotBlank(),
-						shape = ShapeScale.pill,
-						onClick = {
-							busy = true
-							scope.launch {
-								note = runCatching {
-									Brain.repoClone(baseUrl, summary.target, repoUrl, token)
-									onChanged()
-									"Cloned."
-								}.getOrElse { it.message ?: "Clone failed" }
-								busy = false
-							}
-						},
-					) { Text(if (busy) "Cloning" else "Clone") }
-					if (repoUrl.isBlank()) {
-						TextButton(onClick = onOpenSettings) {
-							Text("Set the repo URL in Settings", color = Accent, style = MaterialTheme.typography.labelSmall)
+			Text(
+				text = "The agent's own source is not cloned yet.",
+				style = MaterialTheme.typography.labelLarge,
+				color = TextMuted,
+			)
+			Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+				Button(
+					enabled = !busy && repoUrl.isNotBlank(),
+					shape = ShapeScale.pill,
+					onClick = {
+						busy = true
+						scope.launch {
+							note = runCatching {
+								Brain.repoClone(baseUrl, summary.target, repoUrl, token)
+								onChanged()
+								"Cloned."
+							}.getOrElse { it.message ?: "Clone failed" }
+							busy = false
 						}
+					},
+				) { Text(if (busy) "Cloning" else "Clone") }
+				if (repoUrl.isBlank()) {
+					TextButton(onClick = onOpenSettings) {
+						Text("Set the repo URL in Settings", color = Accent, style = MaterialTheme.typography.labelSmall)
 					}
 				}
-			} else {
-				Text(
-					text = "No canvas repository yet.",
-					style = MaterialTheme.typography.labelLarge,
-					color = TextMuted,
-				)
 			}
 		} else {
 			if (summary.isDirty) {
@@ -284,7 +258,7 @@ private fun LaneCard(
 							scope.launch {
 								note = runCatching {
 									val sha = Brain.repoPush(baseUrl, summary.target, token)
-									if (isShell && sha.isNotBlank()) {
+									if (sha.isNotBlank()) {
 										pushedSha = sha
 										build = null
 										"Pushed. Watching the build."
@@ -300,7 +274,7 @@ private fun LaneCard(
 				}
 				if (!summary.hasRemote) {
 					Text(
-						text = if (isShell) "Set the repo URL in Settings to push." else "Set a canvas remote in Settings to back this up.",
+						text = "Set the repo URL in Settings to push.",
 						style = MaterialTheme.typography.labelSmall,
 						color = TextFaint,
 					)

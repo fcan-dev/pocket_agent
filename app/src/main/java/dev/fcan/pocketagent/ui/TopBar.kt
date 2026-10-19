@@ -16,7 +16,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -24,21 +23,20 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.unit.dp
 
-/** The app's four screens. */
-enum class Screen { Canvas, Chat, Git, Settings }
+/** The app's screens. Settings is the gear, not a label. */
+enum class Screen { Chat, Git, Settings }
 
 /**
- * The four screens, in the place the "Canvas" title used to be.
+ * Chat and Git, in the place a title used to be.
  *
- * The selected screen keeps the big title treatment the app always had; the
- * others are quiet label text, and a short accent bar under the selection says
- * where you are. The gear is the settings screen.
+ * The selected screen keeps the big title treatment; the other is quiet label
+ * text, and a short accent bar under the selection says where you are. The gear
+ * is the settings screen.
  */
 @Composable
 fun TopBar(
 	selected: Screen,
 	onSelect: (Screen) -> Unit,
-	trailing: (@Composable () -> Unit)? = null,
 	modifier: Modifier = Modifier,
 ) {
 	Row(
@@ -47,11 +45,9 @@ fun TopBar(
 			.padding(start = 8.dp, end = 4.dp, top = 12.dp, bottom = 4.dp),
 		verticalAlignment = Alignment.Bottom,
 	) {
-		TopTab("Canvas", selected == Screen.Canvas) { onSelect(Screen.Canvas) }
 		TopTab("Chat", selected == Screen.Chat) { onSelect(Screen.Chat) }
 		TopTab("Git", selected == Screen.Git) { onSelect(Screen.Git) }
 		Spacer(Modifier.weight(1f))
-		trailing?.invoke()
 		IconButton(onClick = { onSelect(Screen.Settings) }) {
 			Icon(
 				imageVector = Icons.Filled.Settings,
@@ -72,7 +68,7 @@ private fun TopTab(label: String, selected: Boolean, onClick: () -> Unit) {
 	) {
 		Text(
 			text = label,
-			// The selected screen keeps the big title treatment the canvas always had.
+			// The selected screen keeps the big title treatment.
 			style = if (selected) MaterialTheme.typography.headlineMedium else MaterialTheme.typography.labelLarge,
 			color = if (selected) TextPrimary else TextMuted,
 		)

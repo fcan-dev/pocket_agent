@@ -42,9 +42,9 @@ val Danger = Color(0xFFE5484D)
 
 /** One documented radius scale. Nothing in the app uses a value that is not here. */
 object ShapeScale {
-	/** Large surfaces: the canvas panel, the sidebar, the push strip. */
+	/** Large surfaces: screens and sheets. */
 	val panel = 20.dp
-	/** Content cards: item tiles, diff blocks. */
+	/** Content cards: settings blocks, diff blocks. */
 	val card = 14.dp
 	/** Anything interactive: buttons, chips, handles. */
 	val pill = RoundedCornerShape(percent = 50)

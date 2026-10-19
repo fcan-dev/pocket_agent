@@ -1,15 +1,10 @@
 package dev.fcan.pocketagent
 
 /**
- * The two permanent lanes.
- *
- * `shell` is this repo on `main`, and pushing it builds an APK. `canvas` is the user's
- * items on a `canvas` branch, and pushing it builds nothing. Keeping them separate is
- * what lets widget work stay instant while the app itself stays deliberate.
+ * The working copy of this repo, on `main`. Pushing it builds an APK.
  */
 enum class RepoTarget(val slug: String, val triggersBuild: Boolean) {
 	Shell("shell", true),
-	Canvas("canvas", false),
 }
 
 data class RepoFile(val path: String, val state: String)

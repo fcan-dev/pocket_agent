@@ -62,7 +62,7 @@ import org.json.JSONObject
  * address on this device, and a setting nobody should ever change is not a
  * setting. What is here: the endpoint the model comes from, the brain itself
  * (status, restart, the app update), the prompt the agent works from, and the
- * remotes the git lanes push to.
+ * remote the Git screen pushes to.
  */
 private enum class SettingsTab { Endpoint, Brain, Prompt, Repo }
 
@@ -146,14 +146,7 @@ fun SettingsScreen(
 				)
 				SettingsTab.Repo -> RepoTab(
 					settings = settings,
-					configJson = configJson,
 					onSaveSettings = onSaveSettings,
-					onCanvasRemote = { url, token ->
-						scope.launch {
-							runCatching { Brain.saveConfig(baseUrl, JSONObject().put("canvasUrl", url).put("canvasToken", token)) }
-							onConfigChanged()
-						}
-					},
 				)
 			}
 		}
@@ -614,26 +607,18 @@ private fun PromptTab(
 @Composable
 private fun RepoTab(
 	settings: Settings,
-	configJson: String?,
 	onSaveSettings: (Settings) -> Unit,
-	onCanvasRemote: (String, String) -> Unit,
 ) {
 	var repoUrl by remember { mutableStateOf(settings.repoUrl) }
 	var repoToken by remember { mutableStateOf(settings.repoToken) }
-	var canvasUrl by remember { mutableStateOf("") }
-	var canvasToken by remember { mutableStateOf("") }
-	var loaded by remember { mutableStateOf(false) }
-
-	LaunchedEffect(configJson) {
-		if (configJson != null && !loaded) {
-			canvasUrl = runCatching { org.json.JSONObject(configJson).optString("canvasUrl", "") }.getOrDefault("")
-			canvasToken = runCatching { org.json.JSONObject(configJson).optString("canvasToken", "") }.getOrDefault("")
-			loaded = true
-		}
-	}
 
 	Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-		Text("Shell · its own source", style = MaterialTheme.typography.titleMedium, color = TextPrimary)
+		Text("This repo", style = MaterialTheme.typography.titleMedium, color = TextPrimary)
+		Text(
+			text = "Pushing from the Git screen starts a GitHub Actions build.",
+			style = MaterialTheme.typography.labelSmall,
+			color = TextFaint,
+		)
 		OutlinedTextField(
 			value = repoUrl,
 			onValueChange = { repoUrl = it },
@@ -650,31 +635,9 @@ private fun RepoTab(
 			singleLine = true,
 			visualTransformation = PasswordVisualTransformation(),
 		)
-
-		Text("Canvas · optional backup", style = MaterialTheme.typography.titleMedium, color = TextPrimary)
-		OutlinedTextField(
-			value = canvasUrl,
-			onValueChange = { canvasUrl = it },
-			label = { Text("Canvas repo URL") },
-			modifier = Modifier.fillMaxWidth(),
-			shape = ShapeScale.cardShape,
-		)
-		OutlinedTextField(
-			value = canvasToken,
-			onValueChange = { canvasToken = it },
-			label = { Text("Token (optional)") },
-			modifier = Modifier.fillMaxWidth(),
-			shape = ShapeScale.cardShape,
-			singleLine = true,
-			visualTransformation = PasswordVisualTransformation(),
-		)
-
 		Button(
 			shape = ShapeScale.pill,
-			onClick = {
-				onSaveSettings(settings.copy(repoUrl = repoUrl, repoToken = repoToken))
-				onCanvasRemote(canvasUrl, canvasToken)
-			},
+			onClick = { onSaveSettings(settings.copy(repoUrl = repoUrl, repoToken = repoToken)) },
 		) { Text("Save") }
 	}
 }

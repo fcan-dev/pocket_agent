@@ -11,7 +11,7 @@ class ConversationModelTest {
 		val json = """
 			{"promptPreview":[
 				{"title":"preamble","text":"You are Pocket Agent.","locked":false},
-				{"title":"paths","text":"The canvas lives at /x.","locked":true}
+				{"title":"paths","text":"Your working directory is /x.","locked":true}
 			]}
 		"""
 		val sections = parsePromptSections(json)

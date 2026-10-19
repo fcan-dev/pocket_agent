@@ -142,7 +142,7 @@ export async function commit({ dir, message }) {
  * Commits on the current branch that the remote does not have yet.
  *
  * The walk stops at `refs/remotes/origin/<branch>`. A repo that never pushed has
- * no such ref, in which case every commit counts: a local canvas with commits and
+ * no such ref, in which case every commit counts: a local repo with commits and
  * no remote still has things to push.
  */
 export async function ahead({ dir }) {

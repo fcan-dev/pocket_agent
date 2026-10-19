@@ -40,12 +40,11 @@ async function start() {
 }
 
 before(async () => {
-	const canvasDir = await mkdtemp(join(tmpdir(), "cfg-canvas-"));
 	const brainDir = await mkdtemp(join(tmpdir(), "cfg-brain-"));
 	const workspace = await mkdtemp(join(tmpdir(), "cfg-ws-"));
 	const port = 8833;
 	base = `http://127.0.0.1:${port}`;
-	env = { ...process.env, PORT: String(port), CANVAS_DIR: canvasDir, WORKSPACE: workspace, BRAIN_DIR: brainDir };
+	env = { ...process.env, PORT: String(port), WORKSPACE: workspace, BRAIN_DIR: brainDir };
 	await start();
 });
 
