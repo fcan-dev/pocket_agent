@@ -19,6 +19,16 @@
 //   POST   /chat                  { message, provider?, model?, apiKey? } -> { reply }
 //   POST   /chat/stream           { message, ... } -> SSE: part_* / message / tool_* / error / done
 //   POST   /chat/abort            stop the run in flight
+//
+// Chat tabs. Each tab is its own conversation; a run keeps going if the client
+// disconnects, so leaving the app or the chat tab does not stop the model.
+//   GET    /sessions                     { active, sessions: [{ id, title, busy, phase }] }
+//   POST   /sessions                     open a tab
+//   POST   /sessions/:id/close           close a tab (aborts it; the last tab is replaced)
+//   GET    /sessions/:id/history
+//   POST   /sessions/:id/stream          same SSE as /chat/stream
+//   GET    /sessions/:id/watch           SSE of a run already in flight, until it finishes
+//   POST   /sessions/:id/abort
 import { createServer } from "node:http";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -38,8 +48,9 @@ import { openaiProvider } from "@earendil-works/pi-ai/providers/openai";
 import { openrouterProvider } from "@earendil-works/pi-ai/providers/openrouter";
 import { togetherProvider } from "@earendil-works/pi-ai/providers/together";
 import { xaiProvider } from "@earendil-works/pi-ai/providers/xai";
-import { createRegistry, defineExtension, Harness, section, watchEvents } from "@earendil-works/pi-durable";
+import { createRegistry, defineExtension, Harness, LiveDoc, section, watchEvents } from "@earendil-works/pi-durable";
 import { createStreamState, seedPartial, sseFrame, toStreamEvents } from "./stream.mjs";
+import { clipTitle, loadBook, phaseFromLive, saveBook, withRoot } from "./sessions.mjs";
 import { toParts } from "./transcript.mjs";
 import { NodeExecutionEnv } from "@earendil-works/pi-durable/env/node";
 import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node";
@@ -231,6 +242,207 @@ const root = await harness.root(ctx, {
 });
 harness.resume();
 
+const SESSIONS_PATH = join(DATA_DIR, "sessions.json");
+let book = withRoot(loadBook(SESSIONS_PATH), root.id);
+saveBook(SESSIONS_PATH, book);
+
+async function conversationFor(id) {
+	const numeric = Number(id);
+	if (!Number.isInteger(numeric)) return undefined;
+	if (numeric === root.id) return root;
+	return harness.conversation(numeric, ctx);
+}
+
+/** The first thing the user says names the tab. Later messages leave it. */
+function noteTitle(id, message) {
+	const session = book.sessions.find((item) => item.id === id);
+	if (!session || session.titled) return;
+	const title = clipTitle(message);
+	if (!title) return;
+	session.title = title;
+	session.titled = true;
+	saveBook(SESSIONS_PATH, book);
+}
+
+async function configureSessions() {
+	const change = { model: { provider: config.provider, modelId: config.model }, cwd: WORKSPACE };
+	const ids = new Set([String(root.id), ...book.sessions.map((session) => session.id)]);
+	for (const id of ids) {
+		const conversation = await conversationFor(id);
+		if (conversation) await conversation.configure(change, ctx);
+	}
+}
+
+async function createSession() {
+	const conversation = await harness.createConversation(
+		{
+			ownership: { kind: "ownerless" },
+			agent: { model: { provider: config.provider, modelId: config.model }, cwd: WORKSPACE },
+		},
+		ctx,
+	);
+	const session = { id: String(conversation.id), title: "New chat", titled: false };
+	book.sessions.push(session);
+	book.active = session.id;
+	saveBook(SESSIONS_PATH, book);
+	return { id: session.id, title: session.title, busy: false, phase: "idle" };
+}
+
+async function closeSession(id) {
+	const conversation = await conversationFor(id);
+	if (conversation) {
+		try {
+			await conversation.abort(ctx);
+		} catch {
+			// Closing the tab still wins when the abort itself fails.
+		}
+	}
+	book.sessions = book.sessions.filter((session) => session.id !== id);
+	if (book.sessions.length === 0) {
+		await createSession();
+		return;
+	}
+	if (!book.sessions.some((session) => session.id === book.active)) {
+		book.active = book.sessions[book.sessions.length - 1].id;
+	}
+	saveBook(SESSIONS_PATH, book);
+}
+
+async function sessionPayload() {
+	let changed = false;
+	const sessions = [];
+	for (const session of book.sessions) {
+		const conversation = await conversationFor(session.id);
+		if (!conversation) {
+			changed = true;
+			continue;
+		}
+		if (!session.titled) {
+			try {
+				const view = await conversation.context(ctx);
+				const first = toParts(view.entries, view.contributions).find((part) => part.kind === "you" && part.text);
+				const title = first ? clipTitle(first.text) : "";
+				if (title) {
+					session.title = title;
+					session.titled = true;
+					changed = true;
+				}
+			} catch {
+				// A title can wait; the tab still lists.
+			}
+		}
+		let phase = "idle";
+		try {
+			phase = phaseFromLive(await harness.snapshot(LiveDoc, conversation.id, ctx));
+		} catch {
+			phase = "idle";
+		}
+		sessions.push({
+			id: session.id,
+			title: session.title || "New chat",
+			busy: phase !== "idle",
+			phase,
+		});
+	}
+	const ids = new Set(sessions.map((session) => session.id));
+	if (book.sessions.length !== sessions.length) {
+		book.sessions = book.sessions.filter((session) => ids.has(session.id));
+		changed = true;
+	}
+	if (sessions.length === 0) {
+		const created = await createSession();
+		return { active: created.id, sessions: [created] };
+	}
+	if (!ids.has(book.active)) {
+		book.active = sessions[0].id;
+		changed = true;
+	}
+	if (changed) saveBook(SESSIONS_PATH, book);
+	return { active: book.active, sessions };
+}
+
+/**
+ * SSE for one conversation. A `message` submits a turn; without one, this only
+ * watches a turn that is already running. The socket closing does not abort
+ * the turn — leaving the app, or leaving the chat tab, has to keep the model
+ * working. `done` is always the last frame.
+ */
+async function writeStream(res, conversation, message) {
+	let stream;
+	let open = true;
+	const send = (event, data) => {
+		if (!open) return;
+		try {
+			res.write(sseFrame(event, data));
+		} catch {
+			open = false;
+		}
+	};
+	const closed = new Promise((resolve) => {
+		res.on("close", () => {
+			open = false;
+			resolve();
+		});
+	});
+	try {
+		res.writeHead(200, {
+			"Content-Type": "text/event-stream",
+			"Cache-Control": "no-store",
+			Connection: "keep-alive",
+		});
+		const live = await harness.snapshot(LiveDoc, conversation.id, ctx).catch(() => undefined);
+		const phase = phaseFromLive(live);
+		send("status", { busy: phase !== "idle", phase });
+
+		const state = createStreamState();
+		stream = await watchEvents(harness, conversation.id, ctx);
+		for (const frame of seedPartial(stream.snapshot.generation?.message, state)) send(frame.event, frame.data);
+		stream.start(async (events) => {
+			try {
+				for (const frame of toStreamEvents(events, state)) send(frame.event, frame.data);
+				if (events.some((event) => event.type === "run_end")) send("status", { busy: false, phase: "idle" });
+				else if (events.some((event) => event.type === "run_start")) send("status", { busy: true, phase: "thinking" });
+			} catch {
+				// a bad event batch must not take the watch down
+			}
+		});
+
+		if (message != null) {
+			let settled;
+			try {
+				settled = await (await conversation.submit({ type: "input", content: message }, ctx)).wait(ctx);
+			} catch (error) {
+				settled = { status: "error", reason: null, detail: error instanceof Error ? error.message : String(error) };
+			}
+			if (settled.status !== "done") {
+				send("error", { error: `run ${settled.status}`, reason: settled.reason ?? null, detail: settled.detail ?? null });
+			}
+		} else if (phase !== "idle") {
+			await Promise.race([conversation.waitForIdle(ctx), closed]);
+		}
+		// Stop the watch before the terminal frame so a late event cannot land after `done`.
+		if (stream) {
+			await stream.stop().catch(() => {});
+			stream = undefined;
+		}
+		send("status", { busy: false, phase: "idle" });
+		send("done", {});
+	} catch (error) {
+		if (!res.headersSent) throw error;
+		send("error", { error: "run error", detail: error instanceof Error ? error.message : String(error) });
+		send("done", {});
+	} finally {
+		if (stream) await stream.stop().catch(() => {});
+		if (res.headersSent && !res.writableEnded) {
+			try {
+				res.end();
+			} catch {
+				// the client already left
+			}
+		}
+	}
+}
+
 /** The submission's `answer` is an entry id; pull the text out of that entry. */
 function entryText(entry) {
 	const message = entry?.model?.[0];
@@ -401,12 +613,12 @@ const server = createServer(async (req, res) => {
 			// background; the first /models request fills it in if the probe
 			// has not landed yet.
 			for (const endpoint of body.endpoints ?? []) void probeEndpoint(endpoint);
-			await root.configure({ model: { provider: config.provider, modelId: config.model }, cwd: WORKSPACE }, ctx);
+			await configureSessions();
 			return json(res, 200, { ok: true, provider: config.provider, model: config.model });
 		}
 
-		/** Apply provider/model/key overrides from a chat body and re-point the harness. */
-		async function applyChatOverrides(body) {
+		/** Apply provider/model/key overrides from a chat body and re-point that conversation. */
+		async function applyChatOverrides(body, conversation) {
 			if (body.provider || body.model || body.apiKey) {
 				config = {
 					...config,
@@ -426,12 +638,58 @@ const server = createServer(async (req, res) => {
 						syncCustomEndpoints();
 					}
 				}
-				await root.configure({ model: { provider: config.provider, modelId: config.model }, cwd: WORKSPACE }, ctx);
+				await conversation.configure({ model: { provider: config.provider, modelId: config.model }, cwd: WORKSPACE }, ctx);
 			}
 		}
 
+		const sessionPath = (req.url ?? "").split("?")[0];
+		const sessionMatch = /^\/sessions(?:\/([^/]+)\/(history|stream|abort|watch|close))?$/.exec(sessionPath);
+		if (sessionMatch) {
+			if (!sessionMatch[1]) {
+				if (req.method === "GET") return json(res, 200, await sessionPayload());
+				if (req.method === "POST") {
+					await readBody(req);
+					return json(res, 200, await createSession());
+				}
+				return json(res, 404, { error: "not found" });
+			}
+			const id = decodeURIComponent(sessionMatch[1]);
+			const action = sessionMatch[2];
+			const conversation = await conversationFor(id);
+			const known = book.sessions.some((session) => session.id === id);
+			if (!conversation || !known) return json(res, 404, { error: "no such session" });
+			if (action === "history" && req.method === "GET") {
+				const view = await conversation.context(ctx);
+				return json(res, 200, { parts: toParts(view.entries, view.contributions) });
+			}
+			if (action === "abort" && req.method === "POST") {
+				await readBody(req);
+				await conversation.abort(ctx);
+				return json(res, 200, { ok: true });
+			}
+			if (action === "close" && req.method === "POST") {
+				await readBody(req);
+				await closeSession(id);
+				return json(res, 200, await sessionPayload());
+			}
+			if (action === "watch" && req.method === "GET") {
+				await writeStream(res, conversation, null);
+				return;
+			}
+			if (action === "stream" && req.method === "POST") {
+				const body = JSON.parse((await readBody(req)) || "{}");
+				await applyChatOverrides(body, conversation);
+				const message = String(body.message ?? "");
+				noteTitle(id, message);
+				await writeStream(res, conversation, message);
+				return;
+			}
+			return json(res, 404, { error: "not found" });
+		}
+
 		// The transcript the app renders: the durable entries folded into ordered
-		// parts, tool calls paired with their results.
+		// parts, tool calls paired with their results. These stay on the root
+		// conversation; tabs use /sessions/:id/....
 		if (req.method === "GET" && req.url === "/chat/history") {
 			const view = await root.context(ctx);
 			return json(res, 200, { parts: toParts(view.entries, view.contributions) });
@@ -439,8 +697,10 @@ const server = createServer(async (req, res) => {
 
 		if (req.method === "POST" && req.url === "/chat") {
 			const body = JSON.parse((await readBody(req)) || "{}");
-			await applyChatOverrides(body);
-			const result = await ask(String(body.message ?? ""));
+			await applyChatOverrides(body, root);
+			const message = String(body.message ?? "");
+			noteTitle(String(root.id), message);
+			const result = await ask(message);
 			return json(res, result.error ? 500 : 200, result);
 		}
 
@@ -456,43 +716,10 @@ const server = createServer(async (req, res) => {
 		// reconciled by a `message` frame, tools stream separately, and `done` closes.
 		if (req.method === "POST" && req.url === "/chat/stream") {
 			const body = JSON.parse((await readBody(req)) || "{}");
-			await applyChatOverrides(body);
+			await applyChatOverrides(body, root);
 			const message = String(body.message ?? "");
-
-			res.writeHead(200, { "Content-Type": "text/event-stream", "Cache-Control": "no-store", Connection: "keep-alive" });
-			const send = (event, data) => {
-				try {
-					res.write(sseFrame(event, data));
-				} catch {
-					// the client went away; the run itself runs to completion
-				}
-			};
-
-			const state = createStreamState();
-			const stream = await watchEvents(harness, root.id, ctx);
-			// A generation already in flight when we attached (a run resumed after a
-			// crash) is seeded so its partial does not appear out of thin air.
-			for (const frame of seedPartial(stream.snapshot.generation?.message, state)) send(frame.event, frame.data);
-			stream.start(async (events) => {
-				try {
-					for (const frame of toStreamEvents(events, state)) send(frame.event, frame.data);
-				} catch {
-					// a bad event batch must not take the watch down
-				}
-			});
-
-			let settled;
-			try {
-				settled = await (await root.submit({ type: "input", content: message }, ctx)).wait(ctx);
-			} catch (error) {
-				settled = { status: "error", reason: null, detail: error instanceof Error ? error.message : String(error) };
-			}
-			if (settled.status !== "done") {
-				send("error", { error: `run ${settled.status}`, reason: settled.reason ?? null, detail: settled.detail ?? null });
-			}
-			send("done", {});
-			await stream.stop();
-			res.end();
+			noteTitle(String(root.id), message);
+			await writeStream(res, root, message);
 			return;
 		}
 

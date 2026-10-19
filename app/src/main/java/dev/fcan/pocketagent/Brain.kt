@@ -112,6 +112,7 @@ object Brain {
 		model: String,
 		apiKey: String,
 		message: String,
+		sessionId: String? = null,
 		onFrame: (name: String, data: JSONObject) -> Unit,
 	) = withContext(Dispatchers.IO) {
 		val body = JSONObject()
@@ -119,21 +120,45 @@ object Brain {
 			.put("provider", provider)
 			.put("model", model)
 			.put("apiKey", apiKey)
-		val conn = open("${baseUrl.trimEnd('/')}/chat/stream", "POST", 600_000)
+		val path = if (sessionId.isNullOrBlank()) "/chat/stream" else "/sessions/${enc(sessionId)}/stream"
+		val conn = open("${baseUrl.trimEnd('/')}$path", "POST", 600_000)
 		try {
 			conn.doOutput = true
 			conn.outputStream.use { it.write(body.toString().toByteArray()) }
-			if (conn.responseCode !in 200..299) throw Exception("HTTP ${conn.responseCode}")
-			val parser = SseParser()
-			val reader = conn.inputStream.bufferedReader()
-			while (true) {
-				val line = reader.readLine() ?: break
-				parser.feed(line)?.let { event -> onFrame(event.name, event.data) }
-			}
+			readSse(conn, onFrame)
 		} finally {
 			conn.disconnect()
 		}
 	}
+
+	/**
+	 * Frames of a turn that is already running. Used when the screen comes back
+	 * to a session whose request outlived the previous connection.
+	 */
+	suspend fun watchSession(
+		baseUrl: String,
+		sessionId: String,
+		onFrame: (name: String, data: JSONObject) -> Unit,
+	) = withContext(Dispatchers.IO) {
+		val conn = open("${baseUrl.trimEnd('/')}/sessions/${enc(sessionId)}/watch", "GET", 600_000)
+		try {
+			readSse(conn, onFrame)
+		} finally {
+			conn.disconnect()
+		}
+	}
+
+	private fun readSse(conn: HttpURLConnection, onFrame: (name: String, data: JSONObject) -> Unit) {
+		if (conn.responseCode !in 200..299) throw Exception("HTTP ${conn.responseCode}")
+		val parser = SseParser()
+		val reader = conn.inputStream.bufferedReader()
+		while (true) {
+			val line = reader.readLine() ?: break
+			parser.feed(line)?.let { event -> onFrame(event.name, event.data) }
+		}
+	}
+
+	private fun enc(id: String): String = java.net.URLEncoder.encode(id, "UTF-8")
 
 	/** The providers this brain build knows, or null when the brain does not answer. */
 	suspend fun providers(baseUrl: String): List<String>? {
@@ -170,9 +195,25 @@ object Brain {
 	suspend fun chatHistory(baseUrl: String): List<Part> =
 		parseParts(call(baseUrl, "/chat/history", "GET", null, 10_000))
 
+	suspend fun chatHistory(baseUrl: String, sessionId: String): List<Part> =
+		parseParts(call(baseUrl, "/sessions/${enc(sessionId)}/history", "GET", null, 10_000))
+
+	/** The open tabs, and which one the brain last created. */
+	suspend fun sessions(baseUrl: String): SessionList =
+		parseSessionList(call(baseUrl, "/sessions", "GET", null, 10_000))
+
+	suspend fun createSession(baseUrl: String): RemoteSession =
+		parseRemoteSession(call(baseUrl, "/sessions", "POST", JSONObject(), 15_000))
+
+	suspend fun closeSession(baseUrl: String, sessionId: String): SessionList =
+		parseSessionList(call(baseUrl, "/sessions/${enc(sessionId)}/close", "POST", JSONObject(), 20_000))
+
 	/** Stops the run in flight, so a hung or retrying request cannot hold the conversation. */
 	suspend fun abortChat(baseUrl: String): String =
 		call(baseUrl, "/chat/abort", "POST", JSONObject(), 15_000)
+
+	suspend fun abortChat(baseUrl: String, sessionId: String): String =
+		call(baseUrl, "/sessions/${enc(sessionId)}/abort", "POST", JSONObject(), 15_000)
 
 	/** Model ids a provider offers; null when the brain does not answer. */
 	suspend fun models(baseUrl: String, provider: String): List<String>? {

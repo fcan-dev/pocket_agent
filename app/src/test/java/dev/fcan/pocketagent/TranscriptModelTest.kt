@@ -171,6 +171,12 @@ class TranscriptModelTest {
 	}
 
 	@Test
+	fun `a busy transcript with no text yet is thinking`() {
+		assertEquals("thinking", runPhase(listOf(YouPart("u", "hi")), busy = true))
+		assertEquals("idle", runPhase(listOf(TextPart("a", "m", "done")), busy = false))
+	}
+
+	@Test
 	fun `stopping clears running tools and adds a calm note`() {
 		var parts = reduce(
 			emptyList(),

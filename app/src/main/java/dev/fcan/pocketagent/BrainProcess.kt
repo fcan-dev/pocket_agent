@@ -2,7 +2,10 @@ package dev.fcan.pocketagent
 
 import android.content.Context
 import android.os.Process as AndroidProcess
+import java.io.BufferedInputStream
 import java.io.File
+import java.io.InputStream
+import java.util.zip.ZipInputStream
 
 /**
  * Runs and supervises the Node runtime bundled inside the APK, so the user never
@@ -84,11 +87,71 @@ object BrainProcess {
 		process = null
 	}
 
-	/** Idempotent: resets the log, unpacks assets and launches node once. */
+	/**
+	 * A fresh install has no clone yet. The APK carries the source it was built
+	 * from; unpack it once, and never over a workspace the user already has.
+	 */
+	private fun ensureWorkspace(context: Context) {
+		val workspace = File(context.filesDir, "workspace")
+		if (File(workspace, ".git").isDirectory) return
+		if (workspace.exists() && !workspace.list().isNullOrEmpty()) return
+		val staging = File(context.filesDir, "workspace.staging")
+		staging.deleteRecursively()
+		staging.mkdirs()
+		try {
+			context.assets.open("source/workspace.zip").use { unzip(it, staging) }
+		} catch (_: Throwable) {
+			staging.deleteRecursively()
+			workspace.mkdirs()
+			return
+		}
+		if (!File(staging, ".git").isDirectory) {
+			staging.deleteRecursively()
+			workspace.mkdirs()
+			return
+		}
+		if (workspace.exists() && !workspace.delete()) {
+			staging.deleteRecursively()
+			return
+		}
+		if (!staging.renameTo(workspace)) {
+			staging.copyRecursively(workspace, overwrite = true)
+			staging.deleteRecursively()
+		}
+	}
+
+	private fun unzip(input: InputStream, dest: File) {
+		val root = dest.canonicalFile
+		ZipInputStream(BufferedInputStream(input)).use { zip ->
+			while (true) {
+				val entry = zip.nextEntry ?: break
+				val name = entry.name.removePrefix("./").trimStart('/')
+				if (name.isBlank() || name == ".") {
+					zip.closeEntry()
+					continue
+				}
+				val out = File(root, name).canonicalFile
+				if (out != root && !out.path.startsWith(root.path + File.separator)) {
+					zip.closeEntry()
+					continue
+				}
+				if (entry.isDirectory || name.endsWith("/")) {
+					out.mkdirs()
+				} else {
+					out.parentFile?.mkdirs()
+					out.outputStream().use { zip.copyTo(it) }
+				}
+				zip.closeEntry()
+			}
+		}
+	}
+
+	/** Idempotent: seeds the workspace, unpacks assets and launches node once. */
 	@Synchronized
 	fun start(context: Context): String {
 		val binary = nodeBinary(context)
 		if (!binary.exists()) return "missing native runtime: ${binary.absolutePath}"
+		ensureWorkspace(context)
 		if (isRunning()) return "already running"
 
 		return try {

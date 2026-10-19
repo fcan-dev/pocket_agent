@@ -3,6 +3,10 @@
 
 	<uses-permission android:name="android.permission.INTERNET" />
 	<uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+	<uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+	<uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
+	<uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+	<uses-permission android:name="android.permission.WAKE_LOCK" />
 
 	<application
 		android:allowBackup="true"
@@ -27,6 +31,18 @@
 				<category android:name="android.intent.category.LAUNCHER" />
 			</intent-filter>
 		</activity>
+
+		<!-- The brain is a child of this process. A foreground service is what
+		     lets a reply finish after the user switches apps or turns the screen off. -->
+		<service
+			android:name=".AgentService"
+			android:exported="false"
+			android:foregroundServiceType="specialUse"
+			android:stopWithTask="false">
+			<property
+				android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+				android:value="Keeps the on-device coding agent running so a reply can finish after you leave the app." />
+		</service>
 
 		<!-- Lets the app hand a downloaded APK to the package installer. -->
 		<provider

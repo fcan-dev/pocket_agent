@@ -1,11 +1,13 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
-import { mkdtemp } from "node:fs/promises";
+import { execFileSync } from "node:child_process";
+import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import test from "node:test";
 import gitDefault from "isomorphic-git";
-import { ahead } from "../git.mjs";
+import { ahead, isRepo, status } from "../git.mjs";
 
 const AUTHOR = { name: "Test", email: "test@example.com" };
 
@@ -52,4 +54,18 @@ test("ahead is zero when the remote ref sits at HEAD", async () => {
 test("ahead is zero for a non-repo", async () => {
 	const dir = await mkdtemp(join(tmpdir(), "git-ahead-"));
 	assert.equal(await ahead({ dir }), 0);
+});
+
+test("a depth-1 clone is a working copy isomorphic-git can read", async () => {
+	const repo = fileURLToPath(new URL("../..", import.meta.url));
+	const stage = await mkdtemp(join(tmpdir(), "git-shallow-"));
+	const dir = join(stage, "ws");
+	try {
+		execFileSync("git", ["clone", "--depth", "1", "--branch", "main", `file://${repo}`, dir], { stdio: "ignore" });
+		assert.equal(isRepo(dir), true);
+		assert.deepEqual(await status({ dir }), []);
+		assert.equal(await ahead({ dir }), 0);
+	} finally {
+		await rm(stage, { recursive: true, force: true });
+	}
 });

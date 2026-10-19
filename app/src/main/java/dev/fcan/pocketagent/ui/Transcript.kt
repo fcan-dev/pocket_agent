@@ -17,15 +17,14 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -56,22 +55,16 @@ fun Transcript(
 	streaming: Boolean,
 	modifier: Modifier = Modifier,
 ) {
-	val listState = rememberLazyListState()
-	// "Following" means the newest part is on screen. A reader who scrolls up to
-	// older parts turns it off, and coming back turns it on. This is index-based
-	// on purpose: a single tall streaming answer always has more below it, so
-	// `canScrollForward` would read as "the reader scrolled up" and never follow.
-	val following by remember {
-		derivedStateOf {
-			val info = listState.layoutInfo
-			val last = info.visibleItemsInfo.lastOrNull() ?: return@derivedStateOf true
-			last.index >= info.totalItemsCount - 1
-		}
-	}
-	LaunchedEffect(parts, following) {
-		// The offset bottom-aligns the last part; offset 0 would put its top at the
-		// viewport top and hide a long streaming answer below the fold.
-		if (following && parts.isNotEmpty()) listState.scrollToItem(parts.lastIndex, Int.MAX_VALUE / 2)
+	val listState = rememberLazyListState(
+		initialFirstVisibleItemIndex = parts.lastIndex.coerceAtLeast(0),
+	)
+	// New parts, and a screen that was just opened, land on the latest line.
+	// Coming back from Settings creates this list again, so it opens on the last
+	// message rather than at the first one.
+	LaunchedEffect(parts) {
+		if (parts.isEmpty()) return@LaunchedEffect
+		listState.scrollToItem(parts.lastIndex)
+		listState.scroll { scrollBy(Float.MAX_VALUE) }
 	}
 	LazyColumn(
 		state = listState,
@@ -114,14 +107,16 @@ private fun PartView(part: Part, tail: Boolean) {
 @Composable
 private fun YouView(part: YouPart) {
 	Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-		Column(
-			modifier = Modifier
-				.clip(ShapeScale.cardShape)
-				.background(Accent)
-				.padding(horizontal = 12.dp, vertical = 10.dp),
-		) {
-			Text("you", style = MaterialTheme.typography.labelSmall, color = OnAccent)
-			Text(part.text, style = MaterialTheme.typography.bodyLarge, color = OnAccent)
+		SelectionContainer {
+			Column(
+				modifier = Modifier
+					.clip(ShapeScale.cardShape)
+					.background(Accent)
+					.padding(horizontal = 12.dp, vertical = 10.dp),
+			) {
+				Text("you", style = MaterialTheme.typography.labelSmall, color = OnAccent)
+				Text(part.text, style = MaterialTheme.typography.bodyLarge, color = OnAccent)
+			}
 		}
 	}
 }
@@ -129,11 +124,13 @@ private fun YouView(part: YouPart) {
 @Composable
 private fun TextView(part: TextPart, tail: Boolean) {
 	Column(modifier = Modifier.fillMaxWidth()) {
-		Text(
-			text = part.text + if (tail) " ▍" else "",
-			style = MaterialTheme.typography.bodyLarge,
-			color = TextPrimary,
-		)
+		SelectionContainer {
+			Text(
+				text = part.text + if (tail) " ▍" else "",
+				style = MaterialTheme.typography.bodyLarge,
+				color = TextPrimary,
+			)
+		}
 		if (part.truncated) TruncatedNote()
 	}
 }
@@ -142,27 +139,32 @@ private fun TextView(part: TextPart, tail: Boolean) {
 private fun ThinkingView(part: ThinkingPart, tail: Boolean) {
 	// Persist the toggle across list recycling by keying on the part id.
 	var expanded by rememberSaveable(part.id) { mutableStateOf(false) }
+	// A thinking block that is being written opens itself, so the run is visible
+	// without a tap. Collapsing it stays collapsed.
+	LaunchedEffect(tail) { if (tail) expanded = true }
 	Column(
 		modifier = Modifier
 			.fillMaxWidth()
 			.clip(ShapeScale.cardShape)
 			.background(SurfaceColor)
-			.clickable { expanded = !expanded }
 			.padding(horizontal = 10.dp, vertical = 8.dp),
 	) {
 		Text(
 			text = if (expanded) "Thinking ▾" else "Thinking ▸",
 			style = MaterialTheme.typography.labelSmall,
 			color = TextFaint,
+			modifier = Modifier.clickable { expanded = !expanded },
 		)
 		if (expanded) {
-			Text(
-				text = part.text + if (tail) " ▍" else "",
-				style = MaterialTheme.typography.labelSmall,
-				color = TextMuted,
-				fontFamily = FontFamily.Monospace,
-				modifier = Modifier.padding(top = 6.dp),
-			)
+			SelectionContainer {
+				Text(
+					text = part.text + if (tail) " ▍" else "",
+					style = MaterialTheme.typography.labelSmall,
+					color = TextMuted,
+					fontFamily = FontFamily.Monospace,
+					modifier = Modifier.padding(top = 6.dp),
+				)
+			}
 			if (part.truncated) TruncatedNote()
 		}
 	}
@@ -178,10 +180,12 @@ private fun ToolView(part: ToolPart) {
 			.clip(ShapeScale.cardShape)
 			.border(1.dp, if (part.isError) Danger else Outline, ShapeScale.cardShape)
 			.background(SurfaceColor)
-			.clickable { expanded = !expanded }
 			.padding(horizontal = 10.dp, vertical = 8.dp),
 	) {
-		Row(verticalAlignment = Alignment.CenterVertically) {
+		Row(
+			modifier = Modifier.clickable { expanded = !expanded },
+			verticalAlignment = Alignment.CenterVertically,
+		) {
 			StatusGlyph(part.status)
 			Spacer(Modifier.width(8.dp))
 			Text(
@@ -208,37 +212,43 @@ private fun ToolView(part: ToolPart) {
 		if (!expanded) {
 			val preview = part.diff ?: part.output
 			if (preview.isNotBlank()) {
-				Text(
-					text = preview,
-					style = MaterialTheme.typography.labelSmall,
-					color = TextFaint,
-					fontFamily = FontFamily.Monospace,
-					maxLines = 3,
-					overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
-					modifier = Modifier.padding(top = 6.dp),
-				)
+				SelectionContainer {
+					Text(
+						text = preview,
+						style = MaterialTheme.typography.labelSmall,
+						color = TextFaint,
+						fontFamily = FontFamily.Monospace,
+						maxLines = 3,
+						overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+						modifier = Modifier.padding(top = 6.dp),
+					)
+				}
 			}
 		} else {
 			if (part.argsJson.isNotBlank()) {
-				Text(
-					text = part.argsJson,
-					style = MaterialTheme.typography.labelSmall,
-					color = TextFaint,
-					fontFamily = FontFamily.Monospace,
-					modifier = Modifier.padding(top = 6.dp).horizontalScroll(rememberScrollState()),
-				)
+				SelectionContainer {
+					Text(
+						text = part.argsJson,
+						style = MaterialTheme.typography.labelSmall,
+						color = TextFaint,
+						fontFamily = FontFamily.Monospace,
+						modifier = Modifier.padding(top = 6.dp).horizontalScroll(rememberScrollState()),
+					)
+				}
 			}
 			part.diff?.let { diff ->
-				DiffView(diff, modifier = Modifier.padding(top = 6.dp))
+				SelectionContainer { DiffView(diff, modifier = Modifier.padding(top = 6.dp)) }
 			}
 			if (part.output.isNotBlank()) {
-				Text(
-					text = part.output,
-					style = MaterialTheme.typography.labelSmall,
-					color = if (part.isError) Danger else TextMuted,
-					fontFamily = FontFamily.Monospace,
-					modifier = Modifier.padding(top = 6.dp).horizontalScroll(rememberScrollState()),
-				)
+				SelectionContainer {
+					Text(
+						text = part.output,
+						style = MaterialTheme.typography.labelSmall,
+						color = if (part.isError) Danger else TextMuted,
+						fontFamily = FontFamily.Monospace,
+						modifier = Modifier.padding(top = 6.dp).horizontalScroll(rememberScrollState()),
+					)
+				}
 			}
 			if (part.truncated) TruncatedNote()
 		}
@@ -255,11 +265,13 @@ private fun NoticeView(part: NoticePart) {
 			.background(SurfaceColor)
 			.padding(horizontal = 10.dp, vertical = 8.dp),
 	) {
-		Text(
-			text = part.text,
-			style = MaterialTheme.typography.labelLarge,
-			color = if (part.isError) Danger else TextMuted,
-		)
+		SelectionContainer {
+			Text(
+				text = part.text,
+				style = MaterialTheme.typography.labelLarge,
+				color = if (part.isError) Danger else TextMuted,
+			)
+		}
 	}
 }
 

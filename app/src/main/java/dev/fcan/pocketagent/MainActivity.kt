@@ -1,8 +1,12 @@
 package dev.fcan.pocketagent
 
+import android.Manifest
+import android.content.pm.PackageManager
+import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -26,14 +30,28 @@ import dev.fcan.pocketagent.ui.PocketAgentTheme
 import dev.fcan.pocketagent.ui.Screen
 import dev.fcan.pocketagent.ui.SettingsScreen
 import dev.fcan.pocketagent.ui.TopBar
+import kotlin.coroutines.coroutineContext
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 class MainActivity : ComponentActivity() {
+	private val notifications = registerForActivityResult(ActivityResultContracts.RequestPermission()) { }
+
 	override fun onCreate(savedInstanceState: Bundle?) {
 		super.onCreate(savedInstanceState)
+		// The service owns the brain, so a reply keeps going after this activity
+		// leaves the screen. Asking for notifications lets that show up as "Thinking…".
+		AgentService.start(this)
+		if (Build.VERSION.SDK_INT >= 33 &&
+			checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+		) {
+			notifications.launch(Manifest.permission.POST_NOTIFICATIONS)
+		}
 		setContent {
 			PocketAgentTheme {
 				PocketAgentApp()
@@ -53,17 +71,18 @@ class MainActivity : ComponentActivity() {
 fun PocketAgentApp() {
 	val context = LocalContext.current
 	val store = remember { SettingsStore(context) }
+	val prefs = remember { context.getSharedPreferences("pocket_agent", android.content.Context.MODE_PRIVATE) }
 
 	var settings by remember { mutableStateOf(store.load()) }
 	var screen by remember { mutableStateOf(Screen.Chat) }
 
-	// The conversation.
-	var parts by remember { mutableStateOf<List<Part>>(emptyList()) }
+	// One tab per conversation. A run keeps its own job, so switching to Git,
+	// Settings, or another tab does not cancel it.
+	val gate = remember { Any() }
+	var tabs by remember { mutableStateOf<List<ChatTab>>(emptyList()) }
+	var activeId by remember { mutableStateOf(prefs.getString("activeSession", null)) }
+	val jobs = remember { mutableMapOf<String, Job>() }
 	var localSeq by remember { mutableStateOf(0) }
-	var historyLoaded by remember { mutableStateOf(false) }
-	var stopping by remember { mutableStateOf(false) }
-	var input by remember { mutableStateOf("") }
-	var busy by remember { mutableStateOf(false) }
 
 	// Brain supervision.
 	var health by remember { mutableStateOf<Health?>(null) }
@@ -87,8 +106,81 @@ fun PocketAgentApp() {
 
 	val scope = rememberCoroutineScope()
 
+	fun updateTab(id: String, block: (ChatTab) -> ChatTab) {
+		synchronized(gate) {
+			tabs = tabs.map { if (it.id == id) block(it) else it }
+		}
+	}
+
+	/** Load a tab's transcript, and follow a run the server is still working on. */
+	fun attach(id: String) {
+		val tab = tabs.find { it.id == id } ?: return
+		if (tab.loaded && !tab.busy) return
+		if (jobs[id]?.isActive == true) return
+		jobs[id] = scope.launch {
+			val mine = coroutineContext[Job]
+			val current = tabs.find { it.id == id } ?: return@launch
+			if (!current.loaded) {
+				val history = runCatching { Brain.chatHistory(settings.brainUrl, id) }.getOrDefault(emptyList())
+				ensureActive()
+				updateTab(id) { cur ->
+					if (cur.localRun) cur.copy(loaded = true)
+					else cur.copy(parts = history, loaded = true, phase = runPhase(history, cur.busy))
+				}
+			}
+			ensureActive()
+			val after = tabs.find { it.id == id } ?: return@launch
+			if (!after.busy || after.localRun) return@launch
+			try {
+				Brain.watchSession(settings.brainUrl, id) { name, data ->
+					updateTab(id) { cur ->
+						if (cur.localRun) return@updateTab cur
+						if (cur.stopping && name != "done" && name != "status") return@updateTab cur
+						when (name) {
+							"status" -> {
+								val busy = data.optBoolean("busy")
+								val phase = data.optString("phase").ifBlank { if (busy) "thinking" else "idle" }
+								cur.copy(busy = busy, phase = phase, stopping = if (busy) cur.stopping else false)
+							}
+							else -> {
+								val parts = reduce(cur.parts, name, data)
+								val busy = if (name == "done") false else cur.busy
+								cur.copy(
+									parts = parts,
+									busy = busy,
+									stopping = if (name == "done") false else cur.stopping,
+									phase = runPhase(parts, busy),
+								)
+							}
+						}
+					}
+				}
+			} catch (e: CancellationException) {
+				throw e
+			} catch (_: Exception) {
+				// The next poll attaches again while the server still says the run is busy.
+			} finally {
+				if (jobs[id] === mine) jobs.remove(id)
+			}
+		}
+	}
+
+	suspend fun refreshSessions() {
+		val remote = runCatching { Brain.sessions(settings.brainUrl) }.getOrNull() ?: return
+		if (remote.sessions.isEmpty()) return
+		val (focus, busyIds) = synchronized(gate) {
+			val (merged, suggested) = mergeSessions(tabs, remote)
+			tabs = merged
+			activeId = keepActive(activeId, suggested, tabs)
+			activeId to tabs.filter { it.busy }.map { it.id }
+		}
+		if (focus != null) attach(focus)
+		for (id in busyIds) if (id != focus) attach(id)
+	}
+
 	// Attach to a brain of this build; otherwise reap any older one and start fresh.
 	// An app update leaves the previous brain process alive, and it is running old code.
+	// The foreground service starts the same process; start() is idempotent.
 	LaunchedEffect(settings.brainUrl, restartKey) {
 		health = null
 		startNote = withContext(Dispatchers.IO) {
@@ -102,8 +194,13 @@ fun PocketAgentApp() {
 		while (true) {
 			health = Brain.health(settings.brainUrl)
 			logTail = withContext(Dispatchers.IO) { BrainProcess.tailLog(context) }
+			if (health != null) refreshSessions()
 			delay(2000)
 		}
+	}
+
+	LaunchedEffect(activeId) {
+		if (activeId != null) prefs.edit().putString("activeSession", activeId).apply()
 	}
 
 	// Poll the rolling release so a new build can install itself.
@@ -116,19 +213,11 @@ fun PocketAgentApp() {
 		}
 	}
 
-	// The transcript survives app restarts because it lives in the brain; load it
-	// once the brain answers, and never clobber a conversation already on screen.
-	// The config comes along: send() needs to know whether the chosen provider is
-	// a local endpoint (no key required) before the user has ever opened Settings.
-	LaunchedEffect(health, historyLoaded) {
-		if (health != null && !historyLoaded) {
-			if (parts.isEmpty()) {
-				parts = runCatching { Brain.chatHistory(settings.brainUrl) }.getOrDefault(emptyList())
-			}
-			if (configJson == null) {
-				configJson = runCatching { Brain.fetchConfig(settings.brainUrl) }.getOrNull()
-			}
-			historyLoaded = true
+	// send() needs to know whether the chosen provider is a local endpoint
+	// (no key required) before the user has ever opened Settings.
+	LaunchedEffect(health) {
+		if (health != null && configJson == null) {
+			configJson = runCatching { Brain.fetchConfig(settings.brainUrl) }.getOrNull()
 		}
 	}
 
@@ -150,52 +239,128 @@ fun PocketAgentApp() {
 	}
 
 	fun send() {
-		val text = input.trim()
-		if (text.isEmpty() || busy) return
-		input = ""
+		val id = activeId ?: return
+		val tab = tabs.find { it.id == id } ?: return
+		val text = tab.input.trim()
+		if (text.isEmpty() || tab.busy) return
+		val placeholder = Job()
+		val previous = jobs.put(id, placeholder)
+		previous?.cancel()
 		localSeq += 1
-		parts = parts + YouPart("u:local:$localSeq", text)
-		busy = true
-		scope.launch {
+		val token = localSeq
+		val you = YouPart("u:local:$token", text)
+		updateTab(id) { cur ->
+			val named = cur.parts.any { it is YouPart }
+			cur.copy(
+				input = "",
+				busy = true,
+				stopping = false,
+				loaded = true,
+				localRun = true,
+				phase = "thinking",
+				runToken = token,
+				title = if (named) cur.title else clipTitle(text).ifBlank { cur.title },
+				parts = cur.parts + you,
+			)
+		}
+		val job = scope.launch {
+			val mine = coroutineContext[Job]
 			// Local endpoints need no key; built-in providers do.
 			val isLocal = settings.provider in parseEndpoints(configJson ?: "").map { slug(it.name) }
-			if (settings.apiKey.isBlank() && !isLocal) {
-				parts = notice(parts, "Add your API key in Settings first.")
-			} else {
-				try {
+			try {
+				if (settings.apiKey.isBlank() && !isLocal) {
+					updateTab(id) { cur -> cur.copy(parts = notice(cur.parts, "Add your API key in Settings first.")) }
+				} else {
 					Brain.chatStream(
 						baseUrl = settings.brainUrl,
 						provider = settings.provider,
 						model = settings.model,
 						apiKey = settings.apiKey,
 						message = text,
+						sessionId = id,
 						onFrame = { name, data ->
 							// A stop is a deliberate end: drop the aborted run's own frames so it
 							// does not stack a scary notice on top of the calm "Stopped." one.
-							if (stopping) {
-								if (name == "done") stopping = false
-							} else {
-								parts = reduce(parts, name, data)
+							updateTab(id) { cur ->
+								if (cur.stopping && name != "done") return@updateTab cur
+								val parts = reduce(cur.parts, name, data)
+								val still = name != "done"
+								cur.copy(
+									parts = parts,
+									busy = still,
+									localRun = still,
+									stopping = if (still) cur.stopping else false,
+									phase = runPhase(parts, still),
+								)
 							}
 						},
 					)
-				} catch (e: Exception) {
-					// A request that never framed still owes the user an answer.
-					parts = notice(parts, e.message ?: e.toString())
 				}
+			} catch (e: CancellationException) {
+				throw e
+			} catch (e: Exception) {
+				// A request that never framed still owes the user an answer.
+				updateTab(id) { cur ->
+					if (cur.stopping) cur else cur.copy(parts = notice(cur.parts, e.message ?: e.toString()))
+				}
+			} finally {
+				updateTab(id) { cur ->
+					if (cur.runToken != token) cur
+					else cur.copy(busy = false, stopping = false, localRun = false, phase = "idle")
+				}
+				if (jobs[id] === mine) jobs.remove(id)
 			}
-			busy = false
-			stopping = false
 		}
+		jobs[id] = job
+		placeholder.complete()
 	}
 
 	fun stop() {
-		if (!busy || stopping) return
-		stopping = true
-		parts = stopped(parts)
+		val id = activeId ?: return
+		val tab = tabs.find { it.id == id } ?: return
+		if (!tab.busy || tab.stopping) return
+		updateTab(id) { it.copy(stopping = true, parts = stopped(it.parts)) }
 		// If the brain cannot take the abort, resume the live frames instead of
 		// silently swallowing the rest of a run that is still going.
-		scope.launch { if (runCatching { Brain.abortChat(settings.brainUrl) }.isFailure) stopping = false }
+		scope.launch {
+			if (runCatching { Brain.abortChat(settings.brainUrl, id) }.isFailure) {
+				updateTab(id) { it.copy(stopping = false) }
+			}
+		}
+	}
+
+	fun newSession() {
+		scope.launch {
+			val created = runCatching { Brain.createSession(settings.brainUrl) }.getOrElse { error ->
+				val id = activeId
+				if (id != null) updateTab(id) { it.copy(parts = notice(it.parts, error.message ?: "Could not open a chat")) }
+				return@launch
+			}
+			synchronized(gate) {
+				if (tabs.none { it.id == created.id }) {
+					tabs = tabs + ChatTab(id = created.id, title = created.title, loaded = true)
+				}
+				activeId = created.id
+			}
+		}
+	}
+
+	fun closeSession(id: String) {
+		jobs.remove(id)?.cancel()
+		synchronized(gate) {
+			tabs = tabs.filter { it.id != id }
+			activeId = keepActive(if (activeId == id) null else activeId, tabs.lastOrNull()?.id, tabs)
+		}
+		scope.launch {
+			val remote = runCatching { Brain.closeSession(settings.brainUrl, id) }.getOrNull() ?: return@launch
+			val focus = synchronized(gate) {
+				val (merged, suggested) = mergeSessions(tabs, remote)
+				tabs = merged
+				activeId = keepActive(activeId, suggested, tabs)
+				activeId
+			}
+			if (focus != null) attach(focus)
+		}
 	}
 
 	// statusBarsPadding last: the background still fills under the notification
@@ -208,16 +373,31 @@ fun PocketAgentApp() {
 
 			Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
 				when (screen) {
-					Screen.Chat ->
+					Screen.Chat -> {
+						val active = tabs.find { it.id == activeId }
 						ChatScreen(
-							parts = parts,
-							input = input,
-							busy = busy,
-							onInput = { input = it },
+							sessions = tabs,
+							activeId = active?.id ?: "",
+							parts = active?.parts ?: emptyList(),
+							input = active?.input ?: "",
+							busy = active?.busy == true,
+							phase = active?.phase ?: "idle",
+							stopping = active?.stopping == true,
+							onInput = { value ->
+								val id = activeId
+								if (id != null) updateTab(id) { it.copy(input = value) }
+							},
 							onSend = { send() },
 							onStop = { stop() },
+							onSelect = { id ->
+								activeId = id
+								attach(id)
+							},
+							onNew = { newSession() },
+							onClose = { id -> closeSession(id) },
 							modifier = Modifier.fillMaxSize().background(Background),
 						)
+					}
 
 					Screen.Git ->
 						GitScreen(
@@ -248,7 +428,7 @@ fun PocketAgentApp() {
 							},
 							onConfigChanged = { settingsTick += 1 },
 							onRestart = {
-								BrainProcess.stop()
+								AgentService.start(context, restart = true)
 								restartKey += 1
 							},
 							onInstall = {

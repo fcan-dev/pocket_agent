@@ -70,6 +70,14 @@ kotlin {
 	}
 }
 
+// The APK should open with this repo already cloned. The zip is generated,
+// not committed; a workspace that already exists on the phone is left alone.
+tasks.register<Exec>("bundleSource") {
+	workingDir = rootProject.projectDir
+	commandLine("bash", "tools/bundle-source.sh")
+}
+tasks.named("preBuild").configure { dependsOn("bundleSource") }
+
 dependencies {
 	testImplementation("junit:junit:4.13.2")
 	// The Android org.json is a stub under plain JVM tests: JSONObject would return
