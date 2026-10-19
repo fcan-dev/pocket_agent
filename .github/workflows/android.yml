@@ -82,12 +82,20 @@ jobs:
             echo "::warning::No SIGNING_KEYSTORE_BASE64 secret. Falling back to a throwaway debug key — installing this APK over an existing one will wipe app data."
           fi
 
+      - name: Read the app version
+        id: version
+        run: |
+          NAME=$(sed -nE 's/.*\?: "([0-9]+\.[0-9]+\.[0-9]+)".*/\1/p' app/build.gradle.kts | head -1)
+          test -n "$NAME"
+          echo "name=$NAME" >> "$GITHUB_OUTPUT"
+
       - name: Build debug APK
         env:
           SIGNING_STORE_PASSWORD: ${{ secrets.SIGNING_STORE_PASSWORD }}
           SIGNING_KEY_ALIAS: ${{ secrets.SIGNING_KEY_ALIAS }}
           SIGNING_KEY_PASSWORD: ${{ secrets.SIGNING_KEY_PASSWORD }}
           VERSION_CODE: ${{ github.run_number }}
+          VERSION_NAME: ${{ steps.version.outputs.name }}
         run: ./gradlew assembleDebug --no-daemon --stacktrace
 
       - name: Upload APK artifact
@@ -97,16 +105,28 @@ jobs:
           path: app/build/outputs/apk/debug/*.apk
           if-no-files-found: error
 
-      # The app polls this rolling release; the asset name carries the versionCode
-      # so the phone can tell whether the build is newer than what it has.
-      - name: Publish rolling 'latest' release
+      # A real release of the version in the project, not a prerelease build.
+      # The phone still polls the `latest` tag, and still reads "Automated build N"
+      # to decide whether the APK is newer. The vX.Y.Z tag is the named release
+      # and is created once for that version.
+      - name: Publish release
         if: github.ref == 'refs/heads/main' && github.event_name == 'push'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          VERSION_NAME: ${{ steps.version.outputs.name }}
         run: |
           cp app/build/outputs/apk/debug/app-debug.apk pocket-agent.apk
+          NOTES=$(printf '%s\n\n%s\n\nAutomated build %s from %s.\n' \
+            "$VERSION_NAME" \
+            "$(git log -1 --pretty=%s)" \
+            "${{ github.run_number }}" \
+            "${GITHUB_SHA:0:7}")
           gh release delete latest --yes --cleanup-tag 2>/dev/null || true
           gh release create latest pocket-agent.apk \
-            --title "Latest build" \
-            --notes "Automated build ${{ github.run_number }} from ${GITHUB_SHA:0:7}." \
-            --prerelease
+            --title "$VERSION_NAME" \
+            --notes "$NOTES"
+          if ! gh release view "v$VERSION_NAME" >/dev/null 2>&1; then
+            gh release create "v$VERSION_NAME" pocket-agent.apk \
+              --title "$VERSION_NAME" \
+              --notes "$NOTES"
+          fi

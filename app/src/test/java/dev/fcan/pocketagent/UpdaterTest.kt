@@ -14,6 +14,15 @@ class UpdaterTest {
 		"""{"body":${org.json.JSONObject.quote(body)},"assets":[{"name":"$assetName","id":99}]}"""
 
 	@Test
+	fun `a release names its version`() {
+		val update = Updater.parseUpdate(
+			release("0.7.0\n\nrelease: 0.7.0 — ship from chat\n\nAutomated build 21 from abc1234."),
+			installed = 20,
+		)
+		assertEquals(Update(21, 99, "pocket-agent.apk", "0.7.0"), update)
+	}
+
+	@Test
 	fun `a newer release offers its constant asset`() {
 		val update = Updater.parseUpdate(release("Automated build 21 from abc1234."), installed = 20)
 		assertEquals(Update(21, 99, "pocket-agent.apk"), update)

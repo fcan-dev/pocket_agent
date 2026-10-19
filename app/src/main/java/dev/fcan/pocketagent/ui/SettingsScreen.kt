@@ -498,7 +498,8 @@ private fun UpdateStrip(update: Update, busy: Boolean, note: String, onInstall: 
 	) {
 		Row(verticalAlignment = Alignment.CenterVertically) {
 			Text(
-				text = "Update available · build ${update.versionCode}",
+				text = update.versionName?.let { "Update available · $it" }
+					?: "Update available · build ${update.versionCode}",
 				style = MaterialTheme.typography.labelLarge,
 				color = TextPrimary,
 				modifier = Modifier.weight(1f),

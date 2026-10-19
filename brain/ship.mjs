@@ -74,7 +74,7 @@ function describeBuild(status, sha) {
 	if (status.state === "running") return `The build for ${short} is running.`;
 	if (status.state === "success") {
 		return (
-			`The build for ${short} succeeded. The new APK is published as the rolling latest release. ` +
+			`The build for ${short} succeeded. The new APK is published as a release. ` +
 			`It shows up under Settings → Brain within about a minute as "Update available". ` +
 			`The user taps Install. You cannot install the APK.`
 		);

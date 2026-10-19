@@ -13,16 +13,22 @@ import java.io.File
 import java.net.HttpURLConnection
 import java.net.URL
 
-data class Update(val versionCode: Int, val assetId: Long, val assetName: String)
+data class Update(
+	val versionCode: Int,
+	val assetId: Long,
+	val assetName: String,
+	val versionName: String? = null,
+)
 
 /**
- * In-app updates from the rolling `latest` GitHub release. The APK asset keeps a
+ * In-app updates from the `latest` GitHub release. The APK asset keeps a
  * constant name; the published versionCode is read from the notes the workflow
- * writes ("Automated build N …"), so no one has to rename a file per build.
+ * writes ("Automated build N …"), and the version name from its own line.
  */
 object Updater {
 	private const val ASSET_NAME = "pocket-agent.apk"
 	private val VERSION_IN_NOTES = Regex("""Automated build (\d+)""")
+	private val VERSION_NAME_IN_NOTES = Regex("""(?m)^(\d+\.\d+\.\d+)\s*$""")
 	private const val USER_AGENT = "PocketAgent"
 
 	fun installedVersionCode(context: Context): Int {
@@ -84,7 +90,8 @@ object Updater {
 			.firstOrNull { it.optString("name") == ASSET_NAME }
 			?: return@runCatching null
 		if (code <= installed) return@runCatching null
-		Update(code, asset.optLong("id"), ASSET_NAME)
+		val name = VERSION_NAME_IN_NOTES.find(release.optString("body"))?.groupValues?.get(1)
+		Update(code, asset.optLong("id"), ASSET_NAME, name)
 	}.getOrNull()
 
 	/** Download the release asset into the cache dir, following the signed redirect by hand. */
