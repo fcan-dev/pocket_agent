@@ -16,9 +16,33 @@ export function sseFrame(event, data) {
 	return `event: ${event}\ndata: ${JSON.stringify(data ?? {})}\n\n`;
 }
 
-/** What the stream has assigned so far. Mutated by toStreamEvents/seedPartial. */
-export function createStreamState() {
-	return { seq: 0, messageId: undefined };
+/**
+ * What the stream has assigned so far. Mutated by toStreamEvents/seedPartial.
+ *
+ * `prefix` is required for a turn the app will append to parts it already
+ * shows. Each attachment otherwise numbers messages from `m1`, and the second
+ * prompt in a session reuses the first reply's ids. The list keys on those
+ * ids, so the follow-up collides and the chat stops rendering.
+ */
+export function createStreamState(prefix = "") {
+	return { seq: 0, messageId: undefined, prefix };
+}
+
+/** A prefix that will not collide with one from an earlier turn, including across a brain restart. */
+export function freshStreamPrefix() {
+	return `s${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`;
+}
+
+function nextMessageId(state) {
+	state.seq += 1;
+	const local = `m${state.seq}`;
+	return state.prefix ? `${state.prefix}:${local}` : local;
+}
+
+/** Tool rows are keyed by call id too, and some models repeat those across turns. */
+function scopedCallId(state, callId) {
+	if (!callId || !state.prefix) return callId;
+	return `${state.prefix}:${callId}`;
 }
 
 /** The ordered blocks of an assistant message, in the shape the app renders. */
@@ -72,11 +96,6 @@ export function toolResultData(event) {
 		data.truncated = data.truncated || capped.truncated;
 	}
 	return data;
-}
-
-function nextMessageId(state) {
-	state.seq += 1;
-	return `m${state.seq}`;
 }
 
 /**
@@ -135,23 +154,32 @@ export function toStreamEvents(events, state) {
 			const message = event.entry?.model?.[0];
 			if (message?.role !== "assistant") continue;
 			const messageId = ensureMessage();
-			frames.push({ event: "message", data: { messageId, blocks: messageBlocks(message) } });
+			const blocks = messageBlocks(message).map((block) =>
+				block.type === "tool" ? { ...block, callId: scopedCallId(state, block.callId) } : block,
+			);
+			frames.push({ event: "message", data: { messageId, blocks } });
 			state.messageId = undefined;
 		} else if (event.type === "tool_execution_start") {
-			frames.push({ event: "tool_start", data: { callId: event.toolCallId, name: event.toolName, args: summarizeArgs(event.args) } });
+			frames.push({
+				event: "tool_start",
+				data: { callId: scopedCallId(state, event.toolCallId), name: event.toolName, args: summarizeArgs(event.args) },
+			});
 		} else if (event.type === "tool_execution_update") {
 			const output = event.output;
 			if (output === undefined) continue;
+			const callId = scopedCallId(state, event.toolCallId);
 			if (output.set !== undefined) {
-				frames.push({ event: "tool_delta", data: { callId: event.toolCallId, output: { set: output.set } } });
+				frames.push({ event: "tool_delta", data: { callId, output: { set: output.set } } });
 			} else {
 				const delta = {};
 				if (output.trimStart !== undefined) delta.trimStart = output.trimStart;
 				if (output.append !== undefined) delta.append = output.append;
-				frames.push({ event: "tool_delta", data: { callId: event.toolCallId, output: delta } });
+				frames.push({ event: "tool_delta", data: { callId, output: delta } });
 			}
 		} else if (event.type === "tool_execution_end") {
-			frames.push({ event: "tool_end", data: toolResultData(event) });
+			const data = toolResultData(event);
+			data.callId = scopedCallId(state, data.callId);
+			frames.push({ event: "tool_end", data });
 		}
 	}
 	return frames;

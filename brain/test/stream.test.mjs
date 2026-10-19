@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { createStreamState, messageBlocks, seedPartial, sseFrame, toStreamEvents } from "../stream.mjs";
+import { createStreamState, freshStreamPrefix, messageBlocks, seedPartial, sseFrame, toStreamEvents } from "../stream.mjs";
 
 const entry = (text, thinking, tools = []) => {
 	const content = [];
@@ -148,6 +148,35 @@ test("a tool that ended without a result is an error frame", () => {
 	assert.deepEqual(frames, [
 		{ event: "tool_end", data: { callId: "c2", name: "read", output: "Tool failed without a result.", isError: true, truncated: false } },
 	]);
+});
+
+test("a later turn does not reuse the previous turn's part ids", () => {
+	const first = createStreamState("s1");
+	const second = createStreamState("s2");
+	const start = (state, text) =>
+		toStreamEvents(
+			[{ type: "message_update", changes: [{ type: "text_start", contentIndex: 0, block: { type: "text", text } }] }],
+			state,
+		);
+	const a = start(first, "one");
+	const b = start(second, "two");
+	assert.equal(a[0].data.id, "s1:m1:0");
+	assert.equal(a[0].data.messageId, "s1:m1");
+	assert.equal(b[0].data.id, "s2:m1:0");
+	assert.notEqual(a[0].data.id, b[0].data.id);
+
+	const tool = (state) =>
+		toStreamEvents([{ type: "tool_execution_start", toolCallId: "call_0", toolName: "read", args: {} }], state);
+	assert.equal(tool(first)[0].data.callId, "s1:call_0");
+	assert.equal(tool(second)[0].data.callId, "s2:call_0");
+
+	const ended = toStreamEvents(
+		[{ type: "message_end", entry: entry(undefined, undefined, [{ id: "call_0", name: "read" }]) }],
+		createStreamState("s3"),
+	);
+	assert.equal(ended[0].data.messageId, "s3:m1");
+	assert.equal(ended[0].data.blocks[0].callId, "s3:call_0");
+	assert.match(freshStreamPrefix(), /^s[0-9a-z]+$/);
 });
 
 test("seedPartial emits the in-flight blocks under one message id", () => {

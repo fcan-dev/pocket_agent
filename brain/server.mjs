@@ -49,7 +49,7 @@ import { openrouterProvider } from "@earendil-works/pi-ai/providers/openrouter";
 import { togetherProvider } from "@earendil-works/pi-ai/providers/together";
 import { xaiProvider } from "@earendil-works/pi-ai/providers/xai";
 import { createRegistry, defineExtension, Harness, LiveDoc, section, watchEvents } from "@earendil-works/pi-durable";
-import { createStreamState, seedPartial, sseFrame, toStreamEvents } from "./stream.mjs";
+import { createStreamState, freshStreamPrefix, seedPartial, sseFrame, toStreamEvents } from "./stream.mjs";
 import { clipTitle, loadBook, phaseFromLive, saveBook, withRoot } from "./sessions.mjs";
 import { toParts } from "./transcript.mjs";
 import { NodeExecutionEnv } from "@earendil-works/pi-durable/env/node";
@@ -412,7 +412,7 @@ async function writeStream(res, conversation, message) {
 		const phase = phaseFromLive(live);
 		send("status", { busy: phase !== "idle", phase });
 
-		const state = createStreamState();
+		const state = createStreamState(freshStreamPrefix());
 		stream = await watchEvents(harness, conversation.id, ctx);
 		for (const frame of seedPartial(stream.snapshot.generation?.message, state)) send(frame.event, frame.data);
 		stream.start(async (events) => {
