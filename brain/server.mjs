@@ -56,6 +56,7 @@ import { NodeExecutionEnv } from "@earendil-works/pi-durable/env/node";
 import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node";
 import { CodingTools } from "@earendil-works/pi-durable/tools";
 import * as repo from "./git.mjs";
+import { createShipTools } from "./ship.mjs";
 
 const ctx = BACKGROUND_CONTEXT;
 
@@ -120,7 +121,7 @@ const DEFAULT_CONFIG = {
 const DEFAULT_PREAMBLE =
 	"You are Pocket Agent, a coding agent running on the user's phone. " +
 	"Inspect files before changing them, keep changes small and focused, and say plainly what " +
-	"you changed and why. The user reviews your changes and decides whether to commit and push them.";
+	"you changed and why. Commit and push only when the user asks, including when they ask in the chat.";
 
 function loadConfig() {
 	try {
@@ -197,16 +198,33 @@ const howToWorkSectionText =
 		`Work from the existing working copy; it persists between sessions. Read the files you are ` +
 		`about to change and build on what is already there — never re-clone the repo, discard the ` +
 		`tree, or start the task over from scratch. ` +
-		`A change takes effect only after the user commits and pushes, GitHub Actions builds an APK, ` +
+		`A change takes effect only after it is committed and pushed, GitHub Actions builds an APK, ` +
 		`and the user installs it, so never present an edit as already live. ` +
-		`Your tools are read, write, edit and bash. The shell is Android's /system/bin/sh, which has ` +
-		`no bash, git or npm; commits and pushes happen in the app's Git screen. The user reviews ` +
-		`every change and decides what is committed and pushed.`;
+		`When the user asks you to commit, push, ship, or update the app — including just by saying so in chat — ` +
+		`use the commit and push tools. Commit first if anything is uncommitted, then push. ` +
+		`Pushing main starts the build and publishes a new APK. Do not commit or push unless they asked. ` +
+		`After a push, use the build tool to report progress. When it succeeds, tell them the update appears ` +
+		`under Settings → Brain; they tap Install. You cannot install the APK. ` +
+		`Your other tools are read, write, edit, and bash. The shell is Android's /system/bin/sh, which has ` +
+		`no bash, git, or npm, so never commit or push through the shell.`;
 
 // What the agent is, and where it works. The preamble is the user's to rewrite; the
 // paths are facts about this device and are not.
+// A push from chat has to surface on the Git screen, which only watches a sha
+// it was given. Remember the last one either path pushed.
+let lastPushedSha = "";
+
+const shipTools = createShipTools({
+	dir: WORKSPACE,
+	credentials: () => ({ token: config.repoToken ?? "", repoUrl: config.repoUrl ?? "" }),
+	onPushed: (sha) => {
+		lastPushedSha = sha;
+	},
+});
+
 const PocketAgent = defineExtension({
 	name: "pocket-agent",
+	tools: shipTools,
 	sections: [
 		section("preamble", () => config.systemPrompt?.trim() || DEFAULT_PREAMBLE, { tag: false }),
 		section("paths", pathsSectionText, { tag: false }),
@@ -499,6 +517,7 @@ async function repoSummary(target) {
 		triggersBuild: target.triggersBuild,
 		files,
 		ahead: cloned ? await repo.ahead({ dir: target.dir }) : 0,
+		pushedSha: lastPushedSha || undefined,
 	};
 }
 
@@ -760,6 +779,7 @@ const server = createServer(async (req, res) => {
 					return json(res, 409, { error: "no shell remote configured" });
 				}
 				const result = await repo.push({ dir: target.dir, token, branch: target.branch, remoteUrl });
+				if (result.sha) lastPushedSha = result.sha;
 				return json(res, 200, { ok: true, ...result });
 			}
 		}

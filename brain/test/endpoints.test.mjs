@@ -162,7 +162,10 @@ test("prompt preview teaches how to work on this app", async () => {
 	assert.match(how.text, /working copy/i);
 	assert.match(how.text, /never re-clone|start (the task )?over/i);
 	assert.match(how.text, /GitHub Actions/);
-	assert.match(how.text, /commit/i);
+	assert.match(how.text, /commit and push tools/);
+	assert.match(how.text, /saying so in chat/);
+	assert.match(how.text, /cannot install/i);
+	assert.match(how.text, /unless they asked/);
 });
 
 test("prompt preview shows the custom prompt once set", async () => {

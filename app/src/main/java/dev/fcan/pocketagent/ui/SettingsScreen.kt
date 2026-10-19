@@ -615,7 +615,7 @@ private fun RepoTab(
 	Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
 		Text("This repo", style = MaterialTheme.typography.titleMedium, color = TextPrimary)
 		Text(
-			text = "Pushing from the Git screen starts a GitHub Actions build.",
+			text = "Pushing from chat or the Git screen starts a GitHub Actions build.",
 			style = MaterialTheme.typography.labelSmall,
 			color = TextFaint,
 		)

@@ -25,6 +25,8 @@ data class RepoSummary(
 	val hasRemote: Boolean,
 	val files: List<RepoFile>,
 	val ahead: Int,
+	/** The commit a push just sent, from the Git screen or from chat, so the build can be watched. */
+	val pushedSha: String? = null,
 ) {
 	/** Working-tree changes that can be committed. */
 	val isDirty: Boolean get() = cloned && files.isNotEmpty()

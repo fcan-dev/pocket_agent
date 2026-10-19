@@ -188,6 +188,7 @@ object Brain {
 				RepoFile(file.optString("path"), file.optString("state"))
 			},
 			ahead = json.optInt("ahead", 0),
+			pushedSha = json.optString("pushedSha").ifBlank { null },
 		)
 	}
 
@@ -233,6 +234,16 @@ object Brain {
 
 	suspend fun saveConfig(baseUrl: String, body: JSONObject): String =
 		call(baseUrl, "/config", "POST", body, 15_000)
+
+	/**
+	 * The chat push uses the token stored on the brain. A blank token is left
+	 * alone, so saving other settings cannot wipe a token clone already stored.
+	 */
+	suspend fun saveRepo(baseUrl: String, url: String, token: String): String {
+		val body = JSONObject().put("repoUrl", url)
+		if (token.isNotBlank()) body.put("repoToken", token)
+		return saveConfig(baseUrl, body)
+	}
 
 	/** The brain's config, raw: endpoints and the prompt preview live here. */
 	suspend fun fetchConfig(baseUrl: String): String =

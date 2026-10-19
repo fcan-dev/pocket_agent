@@ -91,6 +91,15 @@ private fun LaneCard(
 	val scope = rememberCoroutineScope()
 	val uriHandler = LocalUriHandler.current
 
+	// A push from chat records its sha on the brain. Watch that run the same way
+	// a push from this screen is watched.
+	LaunchedEffect(summary?.pushedSha) {
+		val sha = summary?.pushedSha?.takeIf { it.isNotBlank() } ?: return@LaunchedEffect
+		if (sha == pushedSha) return@LaunchedEffect
+		pushedSha = sha
+		build = null
+	}
+
 	LaunchedEffect(baseUrl, summary?.files?.size, summary?.ahead, expanded) {
 		if (expanded && summary?.cloned == true) {
 			diff = runCatching { Brain.repoDiff(baseUrl, summary.target) }.getOrDefault("")

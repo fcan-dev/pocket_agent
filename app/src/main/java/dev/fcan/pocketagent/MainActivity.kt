@@ -203,6 +203,13 @@ fun PocketAgentApp() {
 		if (activeId != null) prefs.edit().putString("activeSession", activeId).apply()
 	}
 
+	// Chat pushes with the token the brain has. Copy it across once the brain is
+	// up, and again when Settings changes it. A blank token is not sent.
+	LaunchedEffect(settings.brainUrl, settings.repoUrl, settings.repoToken, health != null) {
+		if (health == null || settings.repoUrl.isBlank()) return@LaunchedEffect
+		runCatching { Brain.saveRepo(settings.brainUrl, settings.repoUrl, settings.repoToken) }
+	}
+
 	// Poll the rolling release so a new build can install itself.
 	LaunchedEffect(settings.repoUrl, settings.repoToken) {
 		while (true) {

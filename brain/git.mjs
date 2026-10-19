@@ -58,6 +58,11 @@ async function headOid(dir) {
 	}
 }
 
+/** The commit a build check follows when the caller does not name one. */
+export async function head({ dir }) {
+	return headOid(dir);
+}
+
 export async function hasRemote({ dir, remote = "origin" }, deps = {}) {
 	const git = deps.git ?? gitDefault;
 	try {
