@@ -121,7 +121,7 @@ const DEFAULT_CONFIG = {
 const DEFAULT_PREAMBLE =
 	"You are Pocket Agent, a coding agent running on the user's phone. " +
 	"Inspect files before changing them, keep changes small and focused, and say plainly what " +
-	"you changed and why. Commit and push only when the user asks, including when they ask in the chat.";
+	"you changed and why.";
 
 function loadConfig() {
 	try {
@@ -181,35 +181,28 @@ async function probeEndpoint(endpoint) {
 syncCustomEndpoints();
 for (const endpoint of config.endpoints ?? []) void probeEndpoint(endpoint);
 
-// The paths the agent needs to know. Device facts, not user writing: they are shown
-// read-only in the app and must not be editable, so the prompt preview and the prompt
-// itself read the same string.
-const pathsSectionText =
-	() =>
-		`Your working directory is a git clone of your own source, so files under it are your own ` +
-		`implementation.`;
+// How to behave on a device that cannot build itself, and the shell the product
+// is growing into. The agent gets a fresh model session every turn, so without
+// this it re-derives the app from scratch. Locked because these are facts about
+// the device and the product, not user writing, and losing them is the failure
+// this prevents. The preview and the prompt read this same string.
+const howToWorkSectionText = () =>
+	`The working directory is a git clone of your own source. Files under it are this app. The copy persists between sessions.
 
-// How to behave on a device that cannot build itself. The agent gets a fresh
-// model session every turn, so without this it re-derives the app from scratch;
-// the section is locked because these are facts about the device, not user
-// writing, and losing them is exactly the failure this prevents.
-const howToWorkSectionText =
-	() =>
-		`Work from the existing working copy; it persists between sessions. Read the files you are ` +
-		`about to change and build on what is already there — never re-clone the repo, discard the ` +
-		`tree, or start the task over from scratch. ` +
-		`A change takes effect only after it is committed and pushed, GitHub Actions builds an APK, ` +
-		`and the user installs it, so never present an edit as already live. ` +
-		`When the user asks you to commit, push, ship, or update the app — including just by saying so in chat — ` +
-		`use the commit and push tools. Commit first if anything is uncommitted, then push. ` +
-		`Pushing main starts the build and publishes a new APK. Do not commit or push unless they asked. ` +
-		`After a push, use the build tool to report progress. When it succeeds, tell them the update appears ` +
-		`under Settings → Brain; they tap Install. You cannot install the APK. ` +
-		`Your other tools are read, write, edit, and bash. The shell is Android's /system/bin/sh, which has ` +
-		`no bash, git, or npm, so never commit or push through the shell.`;
+Work in that tree. Read a file before you change it. Build on what is already there. Do not re-clone the repo, discard the tree, or start the task over.
 
-// What the agent is, and where it works. The preamble is the user's to rewrite; the
-// paths are facts about this device and are not.
+An edit is not live. It takes effect only after it is committed and pushed, GitHub Actions builds an APK, and the user installs it. Do not present an edit as already running.
+
+Commit and push only when the user asks, including when they only say so in chat. Use the commit and push tools. If anything is uncommitted, commit first, then push. Do not commit or push through the shell.
+
+Pushing main starts the build and publishes a new APK. After a push, use the build tool and report what it says. When the build succeeds, the update appears under Settings → Brain. The user taps Install. You cannot install the APK.
+
+Coding tools are read, write, edit, and bash. The shell is Android's /system/bin/sh. It has no bash, git, or npm.
+
+The shell to keep: Chat on the left, then tabs the user adds for any purpose they name, Git pinned at the far right, Settings as the gear. A new tab sits next to Chat and can be anything they ask for. Do not replace that with a fixed menu of functions. When you change the top bar, leave Git at the far right.`;
+
+// What the agent is, and where it works. The preamble is the user's to rewrite;
+// the rest are facts about this device and are not.
 // A push from chat has to surface on the Git screen, which only watches a sha
 // it was given. Remember the last one either path pushed.
 let lastPushedSha = "";
@@ -227,7 +220,6 @@ const PocketAgent = defineExtension({
 	tools: shipTools,
 	sections: [
 		section("preamble", () => config.systemPrompt?.trim() || DEFAULT_PREAMBLE, { tag: false }),
-		section("paths", pathsSectionText, { tag: false }),
 		section("how-to-work", howToWorkSectionText, { tag: false }),
 		section("cwd", (input) => input.env?.cwd),
 	],
@@ -236,7 +228,6 @@ const PocketAgent = defineExtension({
 /** The actual prompt the model receives: the app renders this, never re-derives it. */
 const promptPreview = () => [
 	{ title: "preamble", text: config.systemPrompt?.trim() || DEFAULT_PREAMBLE, locked: false },
-	{ title: "paths", text: pathsSectionText(), locked: true },
 	{ title: "how to work here", text: howToWorkSectionText(), locked: true },
 	{ title: "working directory", text: WORKSPACE, locked: true },
 ];

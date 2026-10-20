@@ -145,13 +145,12 @@ test("prompt preview shows the built-in preamble when none is set", async () => 
 	const sections = before.promptPreview;
 	assert.deepEqual(
 		sections.map((s) => s.title),
-		["preamble", "paths", "how to work here", "working directory"],
+		["preamble", "how to work here", "working directory"],
 	);
 	assert.equal(sections[0].locked, false);
 	assert.match(sections[0].text, /Pocket Agent/);
 	assert.equal(sections[1].locked, true);
 	assert.equal(sections[2].locked, true);
-	assert.equal(sections[3].locked, true);
 });
 
 test("prompt preview teaches how to work on this app", async () => {
@@ -159,13 +158,17 @@ test("prompt preview teaches how to work on this app", async () => {
 	const how = body.promptPreview.find((s) => s.title === "how to work here");
 	assert.ok(how, `no how-to-work section in ${JSON.stringify(body.promptPreview.map((s) => s.title))}`);
 	assert.equal(how.locked, true, "the how-to-work section must not be editable away");
-	assert.match(how.text, /working copy/i);
-	assert.match(how.text, /never re-clone|start (the task )?over/i);
+	assert.match(how.text, /working directory/i);
+	assert.match(how.text, /re-clone/);
+	assert.match(how.text, /start the task over/);
 	assert.match(how.text, /GitHub Actions/);
 	assert.match(how.text, /commit and push tools/);
-	assert.match(how.text, /saying so in chat/);
+	assert.match(how.text, /say so in chat/);
 	assert.match(how.text, /cannot install/i);
-	assert.match(how.text, /unless they asked/);
+	assert.match(how.text, /only when the user asks/);
+	assert.match(how.text, /Git pinned at the far right/);
+	assert.match(how.text, /next to Chat/);
+	assert.match(how.text, /any purpose they name/);
 });
 
 test("prompt preview shows the custom prompt once set", async () => {
