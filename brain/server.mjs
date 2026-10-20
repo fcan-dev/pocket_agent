@@ -36,18 +36,7 @@ import { fileURLToPath } from "node:url";
 import { resolveTarget } from "./repos.mjs";
 import { fetchContextWindow, fetchModels, registerCustomEndpoints, slugify } from "./providers.mjs";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
-import { createModels } from "@earendil-works/pi-ai/models";
-import { anthropicProvider } from "@earendil-works/pi-ai/providers/anthropic";
-import { cerebrasProvider } from "@earendil-works/pi-ai/providers/cerebras";
-import { deepseekProvider } from "@earendil-works/pi-ai/providers/deepseek";
-import { fireworksProvider } from "@earendil-works/pi-ai/providers/fireworks";
-import { googleProvider } from "@earendil-works/pi-ai/providers/google";
-import { groqProvider } from "@earendil-works/pi-ai/providers/groq";
-import { mistralProvider } from "@earendil-works/pi-ai/providers/mistral";
-import { openaiProvider } from "@earendil-works/pi-ai/providers/openai";
-import { openrouterProvider } from "@earendil-works/pi-ai/providers/openrouter";
-import { togetherProvider } from "@earendil-works/pi-ai/providers/together";
-import { xaiProvider } from "@earendil-works/pi-ai/providers/xai";
+import { builtinModels } from "@earendil-works/pi-ai/providers/all";
 import { createRegistry, defineExtension, Harness, LiveDoc, section, watchEvents } from "@earendil-works/pi-durable";
 import { createStreamState, freshStreamPrefix, seedPartial, sseFrame, toStreamEvents } from "./stream.mjs";
 import { clipTitle, loadBook, phaseFromLive, saveBook, withRoot } from "./sessions.mjs";
@@ -78,34 +67,55 @@ const WORKSPACE = process.env.WORKSPACE ?? join(DATA_DIR, "workspace");
 const SHELL = process.env.SHELL_PATH ?? "/system/bin/sh";
 mkdirSync(WORKSPACE, { recursive: true });
 
-/** provider id -> env var the built-in provider factory reads. */
+/**
+ * provider id -> env var that provider's api-key auth reads.
+ * Matches the env vars in pi's built-in factories (packages/ai/src/providers).
+ * OpenAI Codex is omitted: it authenticates with a ChatGPT subscription, not a key.
+ * A few providers share one variable (Moonshot, OpenCode, Qwen, Cloudflare).
+ */
 const ENV_BY_PROVIDER = {
-	openai: "OPENAI_API_KEY",
+	"amazon-bedrock": "AWS_BEARER_TOKEN_BEDROCK",
+	"ant-ling": "ANT_LING_API_KEY",
 	anthropic: "ANTHROPIC_API_KEY",
-	google: "GEMINI_API_KEY",
-	openrouter: "OPENROUTER_API_KEY",
-	groq: "GROQ_API_KEY",
-	deepseek: "DEEPSEEK_API_KEY",
-	mistral: "MISTRAL_API_KEY",
-	xai: "XAI_API_KEY",
-	together: "TOGETHER_API_KEY",
-	fireworks: "FIREWORKS_API_KEY",
+	azure: "AZURE_OPENAI_API_KEY",
+	baseten: "BASETEN_API_KEY",
 	cerebras: "CEREBRAS_API_KEY",
+	"cloudflare-ai-gateway": "CLOUDFLARE_API_KEY",
+	"cloudflare-workers-ai": "CLOUDFLARE_API_KEY",
+	deepseek: "DEEPSEEK_API_KEY",
+	fireworks: "FIREWORKS_API_KEY",
+	"github-copilot": "COPILOT_GITHUB_TOKEN",
+	google: "GEMINI_API_KEY",
+	"google-vertex": "GOOGLE_CLOUD_API_KEY",
+	groq: "GROQ_API_KEY",
+	huggingface: "HF_TOKEN",
+	"kimi-coding": "KIMI_API_KEY",
+	meta: "META_API_KEY",
+	minimax: "MINIMAX_API_KEY",
+	"minimax-cn": "MINIMAX_CN_API_KEY",
+	mistral: "MISTRAL_API_KEY",
+	moonshotai: "MOONSHOT_API_KEY",
+	"moonshotai-cn": "MOONSHOT_API_KEY",
+	nvidia: "NVIDIA_API_KEY",
+	openai: "OPENAI_API_KEY",
+	opencode: "OPENCODE_API_KEY",
+	"opencode-go": "OPENCODE_API_KEY",
+	openrouter: "OPENROUTER_API_KEY",
+	"qwen-token-plan": "QWEN_TOKEN_PLAN_API_KEY",
+	"qwen-token-plan-cn": "QWEN_TOKEN_PLAN_CN_API_KEY",
+	"qwen-token-plan-individual": "QWEN_TOKEN_PLAN_API_KEY",
+	radius: "RADIUS_API_KEY",
+	together: "TOGETHER_API_KEY",
+	typesafe: "TYPESAFE_API_KEY",
+	"vercel-ai-gateway": "AI_GATEWAY_API_KEY",
+	xai: "XAI_API_KEY",
+	xiaomi: "XIAOMI_API_KEY",
+	"xiaomi-token-plan-ams": "XIAOMI_TOKEN_PLAN_AMS_API_KEY",
+	"xiaomi-token-plan-cn": "XIAOMI_TOKEN_PLAN_CN_API_KEY",
+	"xiaomi-token-plan-sgp": "XIAOMI_TOKEN_PLAN_SGP_API_KEY",
+	zai: "ZAI_API_KEY",
+	"zai-coding-cn": "ZAI_CODING_CN_API_KEY",
 };
-
-const FACTORIES = [
-	openaiProvider,
-	anthropicProvider,
-	googleProvider,
-	openrouterProvider,
-	groqProvider,
-	deepseekProvider,
-	mistralProvider,
-	xaiProvider,
-	togetherProvider,
-	fireworksProvider,
-	cerebrasProvider,
-];
 
 const DEFAULT_CONFIG = {
 	provider: "openai",
@@ -144,8 +154,10 @@ function applyKey(provider, apiKey) {
 let config = loadConfig();
 applyKey(config.provider, config.apiKey);
 
-const models = createModels();
-for (const factory of FACTORIES) models.setProvider(factory());
+// Every built-in pi ships, with that provider's own model catalog. Captured
+// before custom endpoints register, so the dropdown order stays pi's order.
+const models = builtinModels();
+const BUILTIN_PROVIDER_IDS = models.getProviders().map((provider) => provider.id);
 
 // Custom (local) endpoints: config holds what the user entered; the model lists are
 // probed and kept in memory only, since they are a property of the server, not of us.
@@ -560,14 +572,12 @@ const server = createServer(async (req, res) => {
 			});
 		}
 
-		// The shell's provider dropdown. Sourced from the brain rather than the app
-		// so a provider the agent adds to this file shows up with no second list to
-		// keep in sync. Custom endpoints sit under the built-ins; a slug that would
-		// collide with a built-in name is dropped rather than shadowing it.
+		// The shell's provider dropdown. Built-ins are pi's own list, in pi's order.
+		// Custom endpoints sit under them; a slug that would collide with a
+		// built-in name is dropped rather than shadowing it.
 		if (req.method === "GET" && req.url === "/providers") {
-			const builtins = Object.keys(ENV_BY_PROVIDER);
-			const customs = [...new Set(customSlugs())].filter((slug) => !builtins.includes(slug));
-			return json(res, 200, { providers: [...builtins, ...customs] });
+			const customs = [...new Set(customSlugs())].filter((slug) => !BUILTIN_PROVIDER_IDS.includes(slug));
+			return json(res, 200, { providers: [...BUILTIN_PROVIDER_IDS, ...customs] });
 		}
 
 		// The app probes before saving an endpoint, so an unreachable server is a

@@ -4,6 +4,10 @@ import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test, { after, before } from "node:test";
+import { builtinModels } from "@earendil-works/pi-ai/providers/all";
+
+const pi = builtinModels();
+const piProviders = pi.getProviders().map((provider) => provider.id);
 
 // Spawns a real brain (no model call involved) to pin the shape of the two
 // endpoints the shell's settings dialog and chat stream consume.
@@ -33,14 +37,27 @@ before(async () => {
 
 after(() => child?.kill());
 
-test("GET /providers lists every built-in provider", async () => {
+test("GET /providers lists every built-in pi provider, in pi's order", async () => {
 	const res = await fetch(`${base}/providers`);
 	assert.equal(res.status, 200);
 	const body = await res.json();
-	assert.ok(body.providers.includes("openai"));
-	assert.ok(body.providers.includes("anthropic"));
-	assert.ok(body.providers.includes("openrouter"));
-	assert.ok(Array.isArray(body.providers) && body.providers.length >= 11);
+	assert.deepEqual(body.providers, piProviders);
+});
+
+test("GET /models returns pi's catalog for a built-in provider", async () => {
+	const res = await fetch(`${base}/models?provider=openai`);
+	assert.equal(res.status, 200);
+	const body = await res.json();
+	assert.deepEqual(
+		body.models,
+		pi.getModels("openai").map((model) => model.id),
+	);
+	const nvidia = await (await fetch(`${base}/models?provider=nvidia`)).json();
+	assert.deepEqual(
+		nvidia.models,
+		pi.getModels("nvidia").map((model) => model.id),
+	);
+	assert.ok(nvidia.models.length > 0);
 });
 
 test("POST /chat/stream answers a bad run with error and done frames", async () => {
