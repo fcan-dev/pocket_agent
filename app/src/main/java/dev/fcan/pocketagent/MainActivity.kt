@@ -112,27 +112,37 @@ fun PocketAgentApp() {
 		}
 	}
 
-	/** Load a tab's transcript, and follow a run the server is still working on. */
+	/**
+	 * Read the conversation onto the tab, then follow a run that is still going.
+	 * A tab that already shows a finished stream is left alone. A busy one is
+	 * read again first, so a watch never appends a second copy onto a partial
+	 * a dead stream left behind.
+	 */
 	fun attach(id: String) {
 		val tab = tabs.find { it.id == id } ?: return
 		if (tab.loaded && !tab.busy) return
 		if (jobs[id]?.isActive == true) return
 		jobs[id] = scope.launch {
 			val mine = coroutineContext[Job]
-			val current = tabs.find { it.id == id } ?: return@launch
-			if (!current.loaded) {
-				val history = runCatching { Brain.chatHistory(settings.brainUrl, id) }.getOrDefault(emptyList())
-				ensureActive()
-				updateTab(id) { cur ->
-					if (cur.localRun) cur.copy(loaded = true)
-					else cur.copy(parts = history, loaded = true, phase = runPhase(history, cur.busy))
-				}
-			}
-			ensureActive()
-			val after = tabs.find { it.id == id } ?: return@launch
-			if (!after.busy || after.localRun) return@launch
+			var watched = false
+			var sawDone = false
+			var cancelled = false
 			try {
+				val current = tabs.find { it.id == id } ?: return@launch
+				if (!current.localRun && (!current.loaded || current.busy)) {
+					val history = runCatching { Brain.chatHistory(settings.brainUrl, id) }.getOrNull()
+					val remote = runCatching {
+						Brain.sessions(settings.brainUrl).sessions.find { it.id == id }
+					}.getOrNull()
+					ensureActive()
+					updateTab(id) { cur -> adoptTranscript(cur, history, remote) }
+				}
+				ensureActive()
+				val after = tabs.find { it.id == id } ?: return@launch
+				if (!after.busy || !after.loaded || after.localRun) return@launch
+				watched = true
 				Brain.watchSession(settings.brainUrl, id) { name, data ->
+					if (name == "done") sawDone = true
 					updateTab(id) { cur ->
 						if (cur.localRun) return@updateTab cur
 						if (cur.stopping && name != "done" && name != "status") return@updateTab cur
@@ -155,12 +165,34 @@ fun PocketAgentApp() {
 						}
 					}
 				}
+				// `done` means the run is committed. Read it back so a watch that
+				// attached after the reply was stored cannot keep the earlier history.
+				if (sawDone) {
+					val history = runCatching { Brain.chatHistory(settings.brainUrl, id) }.getOrNull()
+					if (history != null) {
+						updateTab(id) { cur ->
+							if (cur.localRun) cur
+							else cur.copy(
+								parts = reconcileTranscript(cur.parts, history),
+								loaded = true,
+								busy = false,
+								stopping = false,
+								phase = "idle",
+							)
+						}
+					}
+				}
 			} catch (e: CancellationException) {
+				cancelled = true
 				throw e
 			} catch (_: Exception) {
 				// The next poll attaches again while the server still says the run is busy.
 			} finally {
+				val replaced = jobs[id] != null && jobs[id] !== mine
 				if (jobs[id] === mine) jobs.remove(id)
+				if (watched && !sawDone && !cancelled && !replaced) {
+					updateTab(id) { cur -> if (cur.localRun) cur else cur.copy(loaded = false) }
+				}
 			}
 		}
 	}
@@ -283,10 +315,14 @@ fun PocketAgentApp() {
 			val mine = coroutineContext[Job]
 			// Local endpoints need no key; built-in providers do.
 			val isLocal = settings.provider in parseEndpoints(configJson ?: "").map { slug(it.name) }
+			var streamed = false
+			var sawDone = false
+			var cancelled = false
 			try {
 				if (settings.apiKey.isBlank() && !isLocal) {
 					updateTab(id) { cur -> cur.copy(parts = notice(cur.parts, "Add your API key in Settings first.")) }
 				} else {
+					streamed = true
 					Brain.chatStream(
 						baseUrl = settings.brainUrl,
 						provider = settings.provider,
@@ -295,6 +331,7 @@ fun PocketAgentApp() {
 						message = text,
 						sessionId = id,
 						onFrame = { name, data ->
+							if (name == "done") sawDone = true
 							// A stop is a deliberate end: drop the aborted run's own frames so it
 							// does not stack a scary notice on top of the calm "Stopped." one.
 							updateTab(id) { cur ->
@@ -313,6 +350,7 @@ fun PocketAgentApp() {
 					)
 				}
 			} catch (e: CancellationException) {
+				cancelled = true
 				throw e
 			} catch (e: Exception) {
 				// A request that never framed still owes the user an answer.
@@ -320,11 +358,23 @@ fun PocketAgentApp() {
 					if (cur.stopping) cur else cur.copy(parts = notice(cur.parts, e.message ?: e.toString()))
 				}
 			} finally {
-				updateTab(id) { cur ->
-					if (cur.runToken != token) cur
-					else cur.copy(busy = false, stopping = false, localRun = false, phase = "idle")
+				val stillMine = synchronized(gate) {
+					!cancelled && tabs.find { it.id == id }?.runToken == token
 				}
 				if (jobs[id] === mine) jobs.remove(id)
+				if (stillMine && streamed && !sawDone) {
+					// The socket died before `done`. The parts on screen are a partial,
+					// and the conversation may already hold the finished turn.
+					updateTab(id) { cur ->
+						if (cur.runToken != token) cur else cur.copy(localRun = false, loaded = false)
+					}
+					attach(id)
+				} else if (stillMine) {
+					updateTab(id) { cur ->
+						if (cur.runToken != token) cur
+						else cur.copy(busy = false, stopping = false, localRun = false, phase = "idle")
+					}
+				}
 			}
 		}
 		jobs[id] = job

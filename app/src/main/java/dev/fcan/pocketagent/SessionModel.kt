@@ -16,7 +16,9 @@ data class SessionList(val active: String?, val sessions: List<RemoteSession>)
 /**
  * A tab on screen. [localRun] is a send this process is streaming itself;
  * while it is set, a poll must not clear the busy flag or replace the title
- * the user just saw appear.
+ * the user just saw appear. [loaded] means the parts were read from the
+ * conversation (or a stream that ended with `done`). A stream that dies
+ * first clears it, so the next attach reads the conversation again.
  */
 data class ChatTab(
 	val id: String,
@@ -131,6 +133,58 @@ fun mergeSessions(local: List<ChatTab>, remote: SessionList): Pair<List<ChatTab>
 		}
 	}
 	return merged to suggestedActive(remote.active, merged)
+}
+
+/**
+ * What to show once a stream has stopped being the source of the transcript.
+ *
+ * The conversation replaces the screen when it already contains every user
+ * message on screen, which is true once this send was committed. A send the
+ * server never accepted leaves one more user message locally, and that screen
+ * stays, notice included. "Stopped." is not part of the conversation; it stays
+ * at the end either way.
+ */
+fun reconcileTranscript(local: List<Part>, history: List<Part>): List<Part> {
+	val base = if (history.count { it is YouPart } >= local.count { it is YouPart }) history else local
+	return keepStopped(base, local)
+}
+
+/** "Stopped." is written on the phone. A read of the conversation must not drop it. */
+private fun keepStopped(base: List<Part>, local: List<Part>): List<Part> {
+	val stopped = local.lastOrNull { it is NoticePart && !it.isError && it.text == "Stopped." } ?: return base
+	if (base.any { it is NoticePart && it.text == "Stopped." }) return base
+	return base + stopped
+}
+
+/**
+ * Fold a read of the conversation onto a tab. A missing [history] leaves the
+ * parts in place and [loaded] clear so the read is tried again. The run is
+ * followed only when [remote] says it is still going: a finished turn must
+ * not be appended onto the partial the dead stream left behind.
+ */
+fun adoptTranscript(local: ChatTab, history: List<Part>?, remote: RemoteSession?): ChatTab {
+	if (local.localRun) return local
+	if (history == null) {
+		return local.copy(
+			loaded = false,
+			localRun = false,
+			busy = remote?.busy ?: local.busy,
+			phase = remote?.phase ?: local.phase,
+		)
+	}
+	val busy = remote?.busy == true
+	val phase = if (!busy) "idle" else remote?.phase?.ifBlank { null } ?: "thinking"
+	// While the run is still going the watch appends the live reply. The partial
+	// from the stream that died has to go, or that reply appears twice.
+	val parts = if (busy) keepStopped(history, local.parts) else reconcileTranscript(local.parts, history)
+	return local.copy(
+		parts = parts,
+		loaded = true,
+		localRun = false,
+		busy = busy,
+		phase = phase,
+		stopping = if (busy) local.stopping else false,
+	)
 }
 
 /** The tab to show when the one on screen has gone away. */

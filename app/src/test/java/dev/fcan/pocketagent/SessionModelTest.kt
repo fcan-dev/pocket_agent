@@ -90,6 +90,88 @@ class SessionModelTest {
 	}
 
 	@Test
+	fun `a dropped stream adopts the finished conversation`() {
+		val local = listOf(
+			YouPart("u:local:1", "fix the scroll"),
+			TextPart("s1:m1:0", "s1:m1", "partial"),
+		)
+		val history = listOf(
+			YouPart("u:1", "fix the scroll"),
+			TextPart("a:2:0", "a:2", "the whole answer"),
+		)
+		assertEquals(history, reconcileTranscript(local, history))
+		val tab = adoptTranscript(
+			ChatTab(id = "1", title = "Fix scroll", parts = local, busy = true, loaded = false, phase = "responding"),
+			history,
+			RemoteSession("1", "Fix scroll", busy = false, phase = "idle"),
+		)
+		assertEquals(history, tab.parts)
+		assertTrue(tab.loaded)
+		assertFalse(tab.busy)
+		assertEquals("idle", tab.phase)
+	}
+
+	@Test
+	fun `a dropped stream keeps the screen when the send never landed`() {
+		val local = listOf(
+			YouPart("u:local:1", "fix the scroll"),
+			NoticePart("n:1", "connection reset"),
+		)
+		val history = emptyList<Part>()
+		assertEquals(local, reconcileTranscript(local, history))
+		val tab = adoptTranscript(
+			ChatTab(id = "1", title = "Fix scroll", parts = local, busy = true, loaded = false),
+			history,
+			RemoteSession("1", "New chat", busy = false, phase = "idle"),
+		)
+		assertEquals(local, tab.parts)
+		assertTrue(tab.loaded)
+		assertFalse(tab.busy)
+	}
+
+	@Test
+	fun `a run that is still going is followed from the conversation, not the partial`() {
+		val local = listOf(
+			YouPart("u:local:1", "fix the scroll"),
+			TextPart("s1:m1:0", "s1:m1", "partial"),
+			NoticePart("n:2", "Stopped.", isError = false),
+		)
+		val history = listOf(YouPart("u:1", "fix the scroll"))
+		val adopted = reconcileTranscript(local, history)
+		assertEquals(history[0], adopted[0])
+		assertEquals(NoticePart("n:2", "Stopped.", isError = false), adopted[1])
+		val tab = adoptTranscript(
+			ChatTab(id = "1", title = "Fix scroll", parts = local, busy = true, loaded = false, stopping = true),
+			history,
+			RemoteSession("1", "Fix scroll", busy = true, phase = "thinking"),
+		)
+		assertEquals(adopted, tab.parts)
+		assertTrue(tab.busy)
+		assertTrue(tab.stopping)
+		assertEquals("thinking", tab.phase)
+		val behind = adoptTranscript(
+			ChatTab(id = "1", title = "Fix scroll", parts = local, busy = true, loaded = false),
+			emptyList(),
+			RemoteSession("1", "Fix scroll", busy = true, phase = "responding"),
+		)
+		assertEquals(listOf(NoticePart("n:2", "Stopped.", isError = false)), behind.parts)
+		assertTrue(behind.busy)
+	}
+
+	@Test
+	fun `a missed read leaves the partial in place for another try`() {
+		val local = listOf(TextPart("s1:m1:0", "s1:m1", "partial"))
+		val tab = adoptTranscript(
+			ChatTab(id = "1", title = "Fix scroll", parts = local, busy = true, loaded = false, phase = "responding"),
+			history = null,
+			remote = null,
+		)
+		assertEquals(local, tab.parts)
+		assertFalse(tab.loaded)
+		assertTrue(tab.busy)
+	}
+
+	@Test
 	fun `an open tab is not replaced by the one the brain last created`() {
 		val tabs = listOf(ChatTab(id = "1", title = "A"), ChatTab(id = "2", title = "B"))
 		assertEquals("1", keepActive(current = "1", suggested = "2", tabs = tabs))
