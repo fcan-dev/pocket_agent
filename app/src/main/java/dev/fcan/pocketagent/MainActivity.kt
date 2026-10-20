@@ -203,6 +203,15 @@ fun PocketAgentApp() {
 		if (activeId != null) prefs.edit().putString("activeSession", activeId).apply()
 	}
 
+	// The APK's working copy already points at the repo it was built from.
+	// A fork build therefore starts on that fork, until Settings says otherwise.
+	LaunchedEffect(health?.repoUrl) {
+		if (store.hasRepoChoice()) return@LaunchedEffect
+		val discovered = health?.repoUrl?.takeIf { it.isNotBlank() } ?: return@LaunchedEffect
+		settings = settings.copy(repoUrl = discovered)
+		store.save(settings)
+	}
+
 	// Chat pushes with the token the brain has. Copy it across once the brain is
 	// up, and again when Settings changes it. A blank token is not sent.
 	LaunchedEffect(settings.brainUrl, settings.repoUrl, settings.repoToken, health != null) {

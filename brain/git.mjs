@@ -14,6 +14,58 @@ const AUTHOR = { name: "Pocket Agent", email: "pocket-agent@localhost" };
 
 const auth = (token) => (token ? { username: "x-access-token", password: token } : undefined);
 
+/**
+ * An https GitHub remote, with any checkout token removed.
+ * `owner/repo` and `owner/repo.git` are the same remote.
+ */
+export function githubRemote(url) {
+	const raw = String(url ?? "").trim();
+	if (!raw) return undefined;
+	let parsed;
+	try {
+		parsed = new URL(raw);
+	} catch {
+		return undefined;
+	}
+	if (parsed.protocol !== "https:" || parsed.hostname !== "github.com") return undefined;
+	const path = parsed.pathname.replace(/^\/+/, "").replace(/\.git$/i, "").replace(/\/+$/, "");
+	const parts = path.split("/");
+	if (parts.length !== 2 || !parts[0] || !parts[1]) return undefined;
+	return `https://github.com/${parts[0]}/${parts[1]}.git`;
+}
+
+export function remotesMatch(a, b) {
+	const norm = (url) => githubRemote(url) ?? String(url ?? "").trim().replace(/\.git$/i, "").replace(/\/+$/, "");
+	const left = norm(a);
+	const right = norm(b);
+	return left !== "" && left === right;
+}
+
+export async function originUrl({ dir }, deps = {}) {
+	const git = deps.git ?? gitDefault;
+	try {
+		const remotes = await git.listRemotes({ fs, dir });
+		return remotes.find((entry) => entry.remote === "origin")?.url;
+	} catch {
+		return undefined;
+	}
+}
+
+/** Point origin at `url`, adding it when the clone has no remote yet. */
+export async function setOrigin({ dir, url }, deps = {}) {
+	const git = deps.git ?? gitDefault;
+	const next = githubRemote(url) ?? String(url ?? "").trim();
+	if (!next) return false;
+	const current = await originUrl({ dir }, deps);
+	if (remotesMatch(current, next)) return false;
+	if (current) {
+		await git.setConfig({ fs, dir, path: "remote.origin.url", value: next });
+	} else {
+		await git.addRemote({ fs, dir, remote: "origin", url: next });
+	}
+	return true;
+}
+
 export function isRepo(dir) {
 	return fs.existsSync(path.join(dir, ".git"));
 }
@@ -189,9 +241,9 @@ export async function push({ dir, token, branch, remoteUrl }, deps = {}) {
 
 	const ref = branch ?? (await branchName({ dir }, deps)) ?? "main";
 
-	if (remoteUrl && !(await hasRemote({ dir }, deps))) {
-		await git.addRemote({ fs, dir, remote: "origin", url: remoteUrl });
-	}
+	// The URL in Settings is where this phone pushes. A clone that still
+	// points at the repo it was built from follows that URL.
+	if (remoteUrl) await setOrigin({ dir, url: remoteUrl }, deps);
 
 	const result = await git.push({
 		fs,

@@ -131,9 +131,10 @@ private fun LaneCard(
 			Column(modifier = Modifier.weight(1f)) {
 				Text(text = "Source", style = MaterialTheme.typography.titleMedium, color = TextPrimary)
 				Text(
-					text = "Pushing builds an APK",
+					text = if (repoUrl.isBlank()) "Set the repo in Settings" else repoUrl,
 					style = MaterialTheme.typography.labelSmall,
 					color = TextFaint,
+					fontFamily = if (repoUrl.isBlank()) null else FontFamily.Monospace,
 				)
 			}
 			if (summary != null) {

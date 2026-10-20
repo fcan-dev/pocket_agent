@@ -22,6 +22,49 @@ private GitHub repo (this repo)
                      commit & push ──▶ GitHub Actions builds APK ──▶ install update
 ```
 
+## Start from a fork
+
+The repo is private. Forking needs access, and the fork stays private. Your own signing key and token stay on your fork; nothing here is copied across. Do the GitHub steps before the first install. Development moves onto the phone only after that APK is installed and the token is saved.
+
+1. **Fork** the repo into your GitHub account.
+
+2. **Enable Actions** on the fork. Open its Actions tab and choose “I understand my workflows, go ahead and enable them.” Workflows do not run until you do. Forking itself does not start a build.
+
+3. **Create a signing key and store it on the fork.** Android treats a new APK as an update only when it is signed with the same certificate. The key is a GitHub Actions secret, not the token you paste into the app. On your machine:
+
+   ```bash
+   keytool -genkeypair -v \
+     -keystore pocket.jks \
+     -alias pocket \
+     -keyalg RSA -keysize 2048 -validity 10000 \
+     -storepass 'a-password' -keypass 'a-password' \
+     -dname 'CN=Pocket Agent'
+
+   # macOS — copies the secret value to the clipboard
+   base64 -i pocket.jks | tr -d '\n' | pbcopy
+   # Linux
+   # base64 -w 0 pocket.jks
+
+   rm pocket.jks
+   ```
+
+   On the fork, open **Settings → Secrets and variables → Actions** and add:
+
+   | Secret | Value |
+   |---|---|
+   | `SIGNING_KEYSTORE_BASE64` | the base64 from the command above |
+   | `SIGNING_STORE_PASSWORD` | `a-password` |
+   | `SIGNING_KEY_ALIAS` | `pocket` |
+   | `SIGNING_KEY_PASSWORD` | `a-password` |
+
+   Keep the keystore only in those secrets. The first APK you install has to be one built after they exist. An earlier build is signed with a throwaway debug key, and Android will not replace it; uninstalling that copy deletes the app's data.
+
+4. **Push any commit to `main` on the fork.** That runs the workflow and publishes `pocket-agent.apk` on the rolling `latest` release. Download it while logged in (the repo is private) and install it. Android asks once for permission to install unknown apps.
+
+5. **Open the app.** The working copy was packed from that build, so Settings → Your GitHub repo already shows your fork. Paste a personal access token with contents read and write on that repo, and save. Under Settings → Endpoint, set the provider, model, and API key.
+
+From here the clone, the pushes, and the updates are on the phone. Chat edits the fork, the Git screen is where you review and push, and Settings → Brain offers the next APK. See [Editing its own source](#editing-its-own-source).
+
 ## Layout
 
 | Path | What |
@@ -79,8 +122,8 @@ single file and runs it.
 
 The brain keeps its state in the app's private storage (`filesDir/brain/`): `session.sqlite` for
 conversations and `config.json` for the chosen endpoint. Android preserves that across app updates
-**only if the new APK is signed with the same key** — which is why every build shares one stable
-signing key (see `.github/workflows/android.yml`).
+**only if the new APK is signed with the same key** — which is why the fork's first build uses the
+signing key from [Start from a fork](#start-from-a-fork).
 
 ## Editing its own source
 

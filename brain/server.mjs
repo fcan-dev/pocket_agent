@@ -625,8 +625,15 @@ const server = createServer(async (req, res) => {
 
 		if (req.method === "POST" && req.url === "/config") {
 			const body = JSON.parse((await readBody(req)) || "{}");
+			if (typeof body.repoUrl === "string") {
+				const canonical = repo.githubRemote(body.repoUrl);
+				if (canonical) body.repoUrl = canonical;
+			}
 			config = { ...config, ...body };
 			saveConfig(config);
+			if (config.repoUrl && repo.isRepo(WORKSPACE)) {
+				await repo.setOrigin({ dir: WORKSPACE, url: config.repoUrl });
+			}
 			applyKey(config.provider, config.apiKey);
 			syncCustomEndpoints();
 			// A freshly added or changed endpoint gets its model list in the
@@ -752,7 +759,8 @@ const server = createServer(async (req, res) => {
 			const token = String(body.token ?? config.repoToken ?? "");
 
 			if (action === "clone") {
-				const url = String(body.url ?? config.repoUrl ?? "");
+				const raw = String(body.url ?? config.repoUrl ?? "");
+				const url = repo.githubRemote(raw) ?? raw;
 				if (!url) return json(res, 400, { error: "repo url required" });
 				config = { ...config, repoUrl: url, repoToken: token };
 				saveConfig(config);
@@ -790,6 +798,16 @@ const server = createServer(async (req, res) => {
 		json(res, 500, { error: error instanceof Error ? error.message : String(error) });
 	}
 });
+
+// A build from a fork already has that fork as origin. Use it until the user
+// picks a different URL in Settings.
+if (!config.repoUrl && repo.isRepo(WORKSPACE)) {
+	const remote = repo.githubRemote(await repo.originUrl({ dir: WORKSPACE }));
+	if (remote) {
+		config = { ...config, repoUrl: remote };
+		saveConfig(config);
+	}
+}
 
 server.listen(PORT, "127.0.0.1", () => {
 	// The app reads this to reap a brain left over from a previous launch.

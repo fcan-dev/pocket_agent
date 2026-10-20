@@ -62,12 +62,39 @@ test("push creates origin from the given remote url, then pushes the target bran
 	assert.equal(result.ref, "main");
 });
 
-test("push leaves an existing origin alone", async () => {
+test("push retargets origin when the remote url is a different repo", async () => {
 	const git = fakeGit({
-		listRemotes: async () => [{ remote: "origin", url: "https://example.com/r.git" }],
+		listRemotes: async () => [{ remote: "origin", url: "https://github.com/acme/pocket_agent.git" }],
+		setConfig: async (args) => {
+			git.calls.push(["setConfig", args.path, args.value]);
+		},
 	});
-	await push({ dir: "/tmp/whatever", token: "", branch: "main", remoteUrl: "https://elsewhere/r.git" }, { git, http: {} });
-	assert.ok(!git.calls.some(([name]) => name === "addRemote"), "must not re-add origin");
+	await push(
+		{ dir: "/tmp/whatever", token: "", branch: "main", remoteUrl: "https://github.com/you/pocket_agent" },
+		{ git, http: {} },
+	);
+	assert.ok(
+		git.calls.some(
+			([name, path, value]) =>
+				name === "setConfig" && path === "remote.origin.url" && value === "https://github.com/you/pocket_agent.git",
+		),
+		`expected origin to move to the fork, saw ${JSON.stringify(git.calls)}`,
+	);
+	assert.ok(git.calls.some(([name]) => name === "push"));
+});
+
+test("push leaves origin when the remote url is the same repo", async () => {
+	const git = fakeGit({
+		listRemotes: async () => [{ remote: "origin", url: "https://github.com/you/pocket_agent.git" }],
+		setConfig: async (args) => {
+			git.calls.push(["setConfig", args.path, args.value]);
+		},
+	});
+	await push(
+		{ dir: "/tmp/whatever", token: "", branch: "main", remoteUrl: "https://github.com/you/pocket_agent" },
+		{ git, http: {} },
+	);
+	assert.ok(!git.calls.some(([name]) => name === "setConfig" || name === "addRemote"));
 	assert.ok(git.calls.some(([name]) => name === "push"));
 });
 

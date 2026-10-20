@@ -24,14 +24,19 @@ else
 	git clone --depth 1 "file://${ROOT}" "$STAGE/workspace"
 fi
 
+# The phone adopts this remote. A fork's checkout already points at the fork,
+# so the APK must not fall back to any other GitHub account. Tokens that
+# Actions leaves on the URL are stripped; a non-GitHub remote is dropped.
 REMOTE="$(git -C "$ROOT" remote get-url origin 2>/dev/null || true)"
 if [[ "$REMOTE" =~ ^git@github.com:(.+)$ ]]; then
 	REMOTE="https://github.com/${BASH_REMATCH[1]}"
 fi
-if [[ ! "$REMOTE" =~ ^https:// ]]; then
-	REMOTE="https://github.com/fcan-dev/pocket_agent.git"
+if [[ "$REMOTE" =~ ^https://([^@/]+@)?github.com/([^/]+)/([^/.]+)(\.git)?/?$ ]]; then
+	REMOTE="https://github.com/${BASH_REMATCH[2]}/${BASH_REMATCH[3]}.git"
+	git -C "$STAGE/workspace" remote set-url origin "$REMOTE"
+else
+	git -C "$STAGE/workspace" remote remove origin
 fi
-git -C "$STAGE/workspace" remote set-url origin "$REMOTE"
 git -C "$STAGE/workspace" config core.filemode false
 
 mkdir -p "$(dirname "$OUT")"

@@ -21,6 +21,7 @@ data class Health(
 	val repoBranch: String?,
 	val changedFiles: Int,
 	val build: String,
+	val repoUrl: String = "",
 )
 
 /** Talks to the brain running on the phone at [Settings.brainUrl]. */
@@ -83,6 +84,7 @@ object Brain {
 				repoBranch = json.optString("repoBranch").ifBlank { null },
 				changedFiles = json.optInt("changedFiles", 0),
 				build = json.optString("build", ""),
+				repoUrl = json.optString("repoUrl", ""),
 			)
 		} catch (t: Throwable) {
 			null

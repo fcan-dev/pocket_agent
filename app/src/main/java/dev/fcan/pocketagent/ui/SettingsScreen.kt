@@ -614,9 +614,9 @@ private fun RepoTab(
 	var repoToken by remember { mutableStateOf(settings.repoToken) }
 
 	Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-		Text("This repo", style = MaterialTheme.typography.titleMedium, color = TextPrimary)
+		Text("Your GitHub repo", style = MaterialTheme.typography.titleMedium, color = TextPrimary)
 		Text(
-			text = "Pushing from chat or the Git screen starts a GitHub Actions build.",
+			text = "Pushes and app updates use this repository. Paste your fork's URL.",
 			style = MaterialTheme.typography.labelSmall,
 			color = TextFaint,
 		)
@@ -624,6 +624,10 @@ private fun RepoTab(
 			value = repoUrl,
 			onValueChange = { repoUrl = it },
 			label = { Text("Repo URL") },
+			placeholder = { Text("https://github.com/you/pocket_agent.git", color = TextFaint) },
+			supportingText = if (repoUrl.isNotEmpty()) {
+				{ Text("https://github.com/you/pocket_agent.git", color = TextFaint) }
+			} else null,
 			modifier = Modifier.fillMaxWidth(),
 			shape = ShapeScale.cardShape,
 		)
@@ -631,6 +635,7 @@ private fun RepoTab(
 			value = repoToken,
 			onValueChange = { repoToken = it },
 			label = { Text("GitHub token (to push)") },
+			supportingText = { Text("Personal access token with contents read and write on that repo.", color = TextFaint) },
 			modifier = Modifier.fillMaxWidth(),
 			shape = ShapeScale.cardShape,
 			singleLine = true,

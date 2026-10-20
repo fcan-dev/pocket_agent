@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
 import gitDefault from "isomorphic-git";
-import { ahead, isRepo, status } from "../git.mjs";
+import { ahead, githubRemote, isRepo, originUrl, remotesMatch, setOrigin, status } from "../git.mjs";
 
 const AUTHOR = { name: "Test", email: "test@example.com" };
 
@@ -54,6 +54,24 @@ test("ahead is zero when the remote ref sits at HEAD", async () => {
 test("ahead is zero for a non-repo", async () => {
 	const dir = await mkdtemp(join(tmpdir(), "git-ahead-"));
 	assert.equal(await ahead({ dir }), 0);
+});
+
+test("githubRemote drops a checkout token and ignores the .git suffix", () => {
+	assert.equal(
+		githubRemote("https://x-access-token:ghs_secret@github.com/you/pocket_agent"),
+		"https://github.com/you/pocket_agent.git",
+	);
+	assert.equal(githubRemote("https://github.com/you/pocket_agent.git"), "https://github.com/you/pocket_agent.git");
+	assert.equal(githubRemote("file:///tmp/pocket_agent"), undefined);
+	assert.equal(remotesMatch("https://github.com/you/pocket_agent", "https://github.com/you/pocket_agent.git"), true);
+});
+
+test("setOrigin points a clone at another GitHub repo", async () => {
+	const dir = await freshRepo();
+	await gitDefault.addRemote({ fs, dir, remote: "origin", url: "https://github.com/acme/pocket_agent.git" });
+	assert.equal(await setOrigin({ dir, url: "https://github.com/you/pocket_agent" }), true);
+	assert.equal(await originUrl({ dir }), "https://github.com/you/pocket_agent.git");
+	assert.equal(await setOrigin({ dir, url: "https://github.com/you/pocket_agent.git" }), false);
 });
 
 test("a depth-1 clone is a working copy isomorphic-git can read", async () => {
