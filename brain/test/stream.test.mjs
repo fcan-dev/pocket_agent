@@ -1,14 +1,30 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { createStreamState, freshStreamPrefix, messageBlocks, seedPartial, sseFrame, toStreamEvents } from "../stream.mjs";
+import { createStreamState, freshStreamPrefix, messageBlocks, seedView, sseFrame, viewFrames } from "../stream.mjs";
 
-const entry = (text, thinking, tools = []) => {
+// pi 1.5 removed the agent event stream: a client reads the conversation view.
+// These tests hand the reducer successive views, exactly as `conversation.watch()`
+// delivers them, and pin the frames the app renders.
+
+const assistantEntry = (id, { text, thinking, tools = [], stopReason } = {}) => {
 	const content = [];
-	if (thinking) content.push({ type: "thinking", thinking });
-	if (text) content.push({ type: "text", text });
+	if (thinking !== undefined) content.push({ type: "thinking", thinking });
+	if (text !== undefined) content.push({ type: "text", text });
 	for (const tool of tools) content.push({ type: "toolCall", id: tool.id, name: tool.name, arguments: tool.arguments ?? {} });
-	return { kind: "pi.assistant", model: [{ role: "assistant", content }] };
+	return { id, kind: "pi.assistant", model: [{ role: "assistant", content, ...(stopReason ? { stopReason } : {}) }] };
 };
+
+const userEntry = (id, text) => ({ id, kind: "pi.user", model: [{ role: "user", content: text }] });
+
+const toolResultEntry = (id, callId, text, isError = false) => ({
+	id,
+	kind: "pi.tool-result",
+	model: [{ role: "toolResult", toolCallId: callId, toolName: "read", content: [{ type: "text", text }], isError }],
+});
+
+const view = (entries, live) => ({ entries, docs: live ? { "pi.live": live } : {} });
+
+const events = (frames) => frames.map((frame) => frame.event);
 
 test("sseFrame emits one event line, one data line, one blank line", () => {
 	assert.equal(sseFrame("delta", { kind: "text", delta: "hi" }), 'event: delta\ndata: {"kind":"text","delta":"hi"}\n\n');
@@ -38,58 +54,81 @@ test("a tool call on a message that failed is already an error, not left running
 	assert.match(blocks[0].output, /failed before this tool ran/i);
 });
 
-test("text and thinking changes become part frames under one message id", () => {
-	const state = createStreamState();
-	const frames = toStreamEvents(
-		[
-			{
-				type: "message_update",
-				changes: [
-					{ type: "thinking_start", contentIndex: 0, block: { type: "thinking", thinking: "" } },
-					{ type: "thinking_delta", contentIndex: 0, delta: "let me " },
-					{ type: "text_start", contentIndex: 1, block: { type: "text", text: "" } },
-					{ type: "text_delta", contentIndex: 1, delta: "hi" },
-					{ type: "text_delta", contentIndex: 1, delta: " there" },
-				],
-			},
-		],
-		state,
-	);
-	assert.deepEqual(frames, [
-		{ event: "part_start", data: { id: "m1:0", kind: "thinking", messageId: "m1" } },
-		{ event: "part_delta", data: { id: "m1:0", delta: "let me " } },
-		{ event: "part_start", data: { id: "m1:1", kind: "text", messageId: "m1" } },
-		{ event: "part_delta", data: { id: "m1:1", delta: "hi" } },
-		{ event: "part_delta", data: { id: "m1:1", delta: " there" } },
-	]);
-});
-
-test("a tool-call delta is not streamed to the app", () => {
-	const state = createStreamState();
-	const frames = toStreamEvents(
-		[{ type: "message_update", changes: [{ type: "toolcall_delta", contentIndex: 2, path: ["input", "cmd"], delta: "ls" }] }],
+test("attaching does not replay history the app already has", () => {
+	const state = createStreamState("s1");
+	const frames = seedView(
+		view([userEntry(1, "hello"), assistantEntry(2, { text: "an older answer" })], { run: undefined }),
 		state,
 	);
 	assert.deepEqual(frames, []);
+	assert.deepEqual(events(viewFrames(view([userEntry(1, "hello"), assistantEntry(2, { text: "an older answer" })], {}), state)), []);
 });
 
-test("a text_start carrying initial content streams it", () => {
+test("a generation already in flight is seeded, and keeps its id for the deltas that follow", () => {
 	const state = createStreamState();
-	const frames = toStreamEvents(
-		[{ type: "message_update", changes: [{ type: "text_start", contentIndex: 0, block: { type: "text", text: "seed" } }] }],
+	const running = view([], { run: { taskId: 1, inputs: [], turns: 0 }, generation: { attempt: 1, message: { role: "assistant", content: [{ type: "thinking", thinking: "hm" }, { type: "text", text: "half" }] } } });
+	assert.deepEqual(seedView(running, state), [
+		{ event: "part_start", data: { id: "m1:0", kind: "thinking", messageId: "m1" } },
+		{ event: "part_delta", data: { id: "m1:0", delta: "hm" } },
+		{ event: "part_start", data: { id: "m1:1", kind: "text", messageId: "m1" } },
+		{ event: "part_delta", data: { id: "m1:1", delta: "half" } },
+	]);
+
+	const more = viewFrames(running, state);
+	assert.deepEqual(more, []); // nothing changed, so nothing is re-sent
+
+	const grown = viewFrames(view([], { run: { taskId: 1, inputs: [], turns: 0 }, generation: { attempt: 1, message: { role: "assistant", content: [{ type: "thinking", thinking: "hm" }, { type: "text", text: "half a sentence" }] } } }), state);
+	assert.deepEqual(grown, [{ event: "part_delta", data: { id: "m1:1", delta: " a sentence" } }]);
+});
+
+test("a new block starts its own part; tool-call arguments are not streamed", () => {
+	const state = createStreamState();
+	seedView(view([], {}), state);
+	const frames = viewFrames(
+		view([], {
+			run: { taskId: 1, inputs: [], turns: 0 },
+			generation: {
+				attempt: 1,
+				message: {
+					role: "assistant",
+					content: [{ type: "text", text: "look" }, { type: "toolCall", id: "c1", name: "read", arguments: { path: "a" } }],
+				},
+			},
+		}),
 		state,
 	);
 	assert.deepEqual(frames, [
 		{ event: "part_start", data: { id: "m1:0", kind: "text", messageId: "m1" } },
-		{ event: "part_delta", data: { id: "m1:0", delta: "seed" } },
+		{ event: "part_delta", data: { id: "m1:0", delta: "look" } },
+		{ event: "status", data: { busy: true, phase: "responding" } },
 	]);
+
+	const moreArgs = viewFrames(
+		view([], {
+			run: { taskId: 1, inputs: [], turns: 0 },
+			generation: {
+				attempt: 1,
+				message: {
+					role: "assistant",
+					content: [{ type: "text", text: "look" }, { type: "toolCall", id: "c1", name: "read", arguments: { path: "a-longer-path" } }],
+				},
+			},
+		}),
+		state,
+	);
+	assert.deepEqual(moreArgs, []);
 });
 
-test("message_end reconciles the open message and starts a new one next time", () => {
+test("the entry that ends a streamed message reuses its id, so parts are reconciled not duplicated", () => {
 	const state = createStreamState();
-	toStreamEvents([{ type: "message_update", changes: [{ type: "text_delta", contentIndex: 0, delta: "partial" }] }], state);
-	const first = toStreamEvents([{ type: "message_end", entry: entry("the real answer", "thoughts") }], state);
-	assert.deepEqual(first, [
+	seedView(view([], {}), state);
+	viewFrames(view([], { run: { taskId: 1, inputs: [], turns: 0 }, generation: { attempt: 1, message: { role: "assistant", content: [{ type: "text", text: "part" }] } } }), state);
+
+	const frames = viewFrames(
+		view([assistantEntry(7, { text: "the real answer", thinking: "thoughts" })], { run: { taskId: 1, inputs: [], turns: 1 } }),
+		state,
+	);
+	assert.deepEqual(frames, [
 		{
 			event: "message",
 			data: {
@@ -100,95 +139,135 @@ test("message_end reconciles the open message and starts a new one next time", (
 				],
 			},
 		},
-	]);
-
-	const second = toStreamEvents([{ type: "message_end", entry: entry("second", undefined) }], state);
-	assert.equal(second[0].data.messageId, "m2");
-});
-
-test("a message_end for a tool result is not a message frame", () => {
-	const state = createStreamState();
-	const frames = toStreamEvents(
-		[{ type: "message_end", entry: { kind: "pi.tool-result", model: [{ role: "toolResult", toolCallId: "c" }] } }],
-		state,
-	);
-	assert.deepEqual(frames, []);
-});
-
-test("tool execution becomes tool_start, tool_delta and tool_end frames", () => {
-	const state = createStreamState();
-	const frames = toStreamEvents(
-		[
-			{ type: "tool_execution_start", toolCallId: "c1", toolName: "bash", args: { command: "npm test" } },
-			{ type: "tool_execution_update", toolCallId: "c1", toolName: "bash", output: { append: "ok\n" } },
-			{ type: "tool_execution_update", toolCallId: "c1", toolName: "bash", output: { trimStart: 2, append: "1\n" } },
-			{
-				type: "tool_execution_end",
-				toolCallId: "c1",
-				toolName: "bash",
-				entry: {
-					kind: "pi.tool-result",
-					model: [{ role: "toolResult", toolCallId: "c1", toolName: "bash", content: [{ type: "text", text: "ok" }], isError: false }],
-				},
-			},
-		],
-		state,
-	);
-	assert.deepEqual(frames, [
-		{ event: "tool_start", data: { callId: "c1", name: "bash", args: { command: "npm test" } } },
-		{ event: "tool_delta", data: { callId: "c1", output: { append: "ok\n" } } },
-		{ event: "tool_delta", data: { callId: "c1", output: { trimStart: 2, append: "1\n" } } },
-		{ event: "tool_end", data: { callId: "c1", name: "bash", output: "ok", isError: false, truncated: false } },
-	]);
-});
-
-test("a tool that ended without a result is an error frame", () => {
-	const state = createStreamState();
-	const frames = toStreamEvents([{ type: "tool_execution_end", toolCallId: "c2", toolName: "read" }], state);
-	assert.deepEqual(frames, [
-		{ event: "tool_end", data: { callId: "c2", name: "read", output: "Tool failed without a result.", isError: true, truncated: false } },
+		// the answer landed and no attempt is in flight: thinking, still busy until the run settles
+		{ event: "status", data: { busy: true, phase: "thinking" } },
 	]);
 });
 
 test("a later turn does not reuse the previous turn's part ids", () => {
 	const first = createStreamState("s1");
 	const second = createStreamState("s2");
-	const start = (state, text) =>
-		toStreamEvents(
-			[{ type: "message_update", changes: [{ type: "text_start", contentIndex: 0, block: { type: "text", text } }] }],
-			state,
-		);
-	const a = start(first, "one");
-	const b = start(second, "two");
-	assert.equal(a[0].data.id, "s1:m1:0");
-	assert.equal(a[0].data.messageId, "s1:m1");
-	assert.equal(b[0].data.id, "s2:m1:0");
-	assert.notEqual(a[0].data.id, b[0].data.id);
+	const streamOne = (state) =>
+		viewFrames(view([], { run: { taskId: 1, inputs: [], turns: 0 }, generation: { attempt: 1, message: { role: "assistant", content: [{ type: "text", text: "one" }] } } }), state);
+	const one = streamOne(first);
+	const two = streamOne(second);
+	assert.equal(one[0].data.id, "s1:m1:0");
+	assert.equal(one[0].data.messageId, "s1:m1");
+	assert.equal(two[0].data.id, "s2:m1:0");
 
-	const tool = (state) =>
-		toStreamEvents([{ type: "tool_execution_start", toolCallId: "call_0", toolName: "read", args: {} }], state);
-	assert.equal(tool(first)[0].data.callId, "s1:call_0");
-	assert.equal(tool(second)[0].data.callId, "s2:call_0");
-
-	const ended = toStreamEvents(
-		[{ type: "message_end", entry: entry(undefined, undefined, [{ id: "call_0", name: "read" }]) }],
-		createStreamState("s3"),
+	const nextTurn = viewFrames(
+		view([assistantEntry(9, { text: "one" })], { run: { taskId: 1, inputs: [], turns: 1 }, generation: { attempt: 1, message: { role: "assistant", content: [{ type: "text", text: "two" }] } } }),
+		first,
 	);
-	assert.equal(ended[0].data.messageId, "s3:m1");
-	assert.equal(ended[0].data.blocks[0].callId, "s3:call_0");
+	assert.deepEqual(events(nextTurn), ["message", "part_start", "part_delta"]);
+	assert.equal(nextTurn[0].data.messageId, "s1:m1");
+	assert.equal(nextTurn[1].data.messageId, "s1:m2");
+	assert.equal(nextTurn[1].data.id, "s1:m2:0");
 	assert.match(freshStreamPrefix(), /^s[0-9a-z]+$/);
 });
 
-test("seedPartial emits the in-flight blocks under one message id", () => {
+test("a tool round becomes tool_start, tool_delta and tool_end frames", () => {
 	const state = createStreamState();
-	const frames = seedPartial({ content: [{ type: "thinking", thinking: "hm" }, { type: "text", text: "half" }] }, state);
+	seedView(view([assistantEntry(3, { text: "reading", tools: [{ id: "c1", name: "read", arguments: { path: "notes.md" } }] })], { run: { taskId: 1, inputs: [], turns: 1 } }), state);
+
+	const frames = viewFrames(
+		view([assistantEntry(3, { text: "reading", tools: [{ id: "c1", name: "read", arguments: { path: "notes.md" } }] })], {
+			run: { taskId: 1, inputs: [], turns: 1 },
+			tools: [{ callId: "c1", name: "read", status: "running", output: "line 1\n" }],
+		}),
+		state,
+	);
 	assert.deepEqual(frames, [
-		{ event: "part_start", data: { id: "m1:0", kind: "thinking", messageId: "m1" } },
-		{ event: "part_delta", data: { id: "m1:0", delta: "hm" } },
-		{ event: "part_start", data: { id: "m1:1", kind: "text", messageId: "m1" } },
-		{ event: "part_delta", data: { id: "m1:1", delta: "half" } },
+		{ event: "tool_start", data: { callId: "c1", name: "read", args: { path: "notes.md" } } },
+		{ event: "tool_delta", data: { callId: "c1", output: { append: "line 1\n" } } },
+		{ event: "status", data: { busy: true, phase: "responding" } },
 	]);
-	// the resumed message keeps its id when its deltas and end arrive
-	const more = toStreamEvents([{ type: "message_update", changes: [{ type: "text_delta", contentIndex: 1, delta: "!" }] }], state);
-	assert.deepEqual(more, [{ event: "part_delta", data: { id: "m1:1", delta: "!" } }]);
+
+	const appended = viewFrames(
+		view([assistantEntry(3, { text: "reading", tools: [{ id: "c1", name: "read", arguments: { path: "notes.md" } }] })], {
+			run: { taskId: 1, inputs: [], turns: 1 },
+			tools: [{ callId: "c1", name: "read", status: "running", output: "line 1\nline 2\n" }],
+		}),
+		state,
+	);
+	assert.deepEqual(appended, [{ event: "tool_delta", data: { callId: "c1", output: { append: "line 2\n" } } }]);
+
+	const rewritten = viewFrames(
+		view([assistantEntry(3, { text: "reading", tools: [{ id: "c1", name: "read", arguments: { path: "notes.md" } }] })], {
+			run: { taskId: 1, inputs: [], turns: 1 },
+			tools: [{ callId: "c1", name: "read", status: "running", output: "replaced" }],
+		}),
+		state,
+	);
+	assert.deepEqual(rewritten, [{ event: "tool_delta", data: { callId: "c1", output: { set: "replaced" } } }]);
+
+	const entries = [
+		assistantEntry(3, { text: "reading", tools: [{ id: "c1", name: "read", arguments: { path: "notes.md" } }] }),
+		toolResultEntry(4, "c1", "the file"),
+	];
+	const ended = viewFrames(view(entries, { run: { taskId: 1, inputs: [], turns: 1 }, tools: [{ callId: "c1", name: "read", status: "done", entry: 4 }] }), state);
+	assert.deepEqual(ended, [
+		{ event: "tool_end", data: { callId: "c1", name: "read", output: "the file", isError: false, truncated: false } },
+		// the round is over and the next attempt has not started: back to thinking
+		{ event: "status", data: { busy: true, phase: "thinking" } },
+	]);
+});
+
+test("a tool that ends with no result entry is an error frame", () => {
+	const state = createStreamState();
+	seedView(view([], {}), state);
+	const frames = viewFrames(view([], { tools: [{ callId: "c2", name: "read", status: "done" }] }), state);
+	assert.deepEqual(
+		frames.filter((frame) => frame.event === "tool_end"),
+		[{ event: "tool_end", data: { callId: "c2", name: "read", output: "Tool failed without a result.", isError: true, truncated: false } }],
+	);
+});
+
+test("a tool already running at attach is adopted where it stands, not restarted", () => {
+	const state = createStreamState();
+	const running = view(
+		[assistantEntry(3, { tools: [{ id: "c1", name: "bash", arguments: { command: "ls" } }] })],
+		{ run: { taskId: 1, inputs: [], turns: 1 }, tools: [{ callId: "c1", name: "bash", status: "running", output: "already\n" }] },
+	);
+	assert.deepEqual(seedView(running, state), []);
+
+	const more = viewFrames(view(running.entries, { run: { taskId: 1, inputs: [], turns: 1 }, tools: [{ callId: "c1", name: "bash", status: "running", output: "already\nmore\n" }] }), state);
+	assert.deepEqual(more, [{ event: "tool_delta", data: { callId: "c1", output: { append: "more\n" } } }]);
+});
+
+test("status frames follow the run, and only when it changes", () => {
+	const state = createStreamState();
+	seedView(view([], { run: { taskId: 1, inputs: [], turns: 0 }, generation: { attempt: 1, message: { role: "assistant", content: [{ type: "text", text: "hi" }] } } }), state);
+	assert.deepEqual(events(viewFrames(view([], { run: { taskId: 1, inputs: [], turns: 0 }, generation: { attempt: 1, message: { role: "assistant", content: [{ type: "text", text: "hi" }] } } }), state)), []);
+
+	const idle = viewFrames(view([assistantEntry(5, { text: "hi" })], {}), state);
+	assert.deepEqual(
+		idle.filter((frame) => frame.event === "status"),
+		[{ event: "status", data: { busy: false, phase: "idle" } }],
+	);
+	// the same view twice sends nothing: the reducer only ever reports a difference
+	assert.deepEqual(events(viewFrames(view([assistantEntry(5, { text: "hi" })], {}), state)), []);
+});
+
+test("a run that ended without an answer is reported once, and a stale one at attach is not", () => {
+	const failed = view([], { runFailure: { taskId: 12, inputs: [], reason: "model_error", detail: "401: Missing Authentication header" } });
+	const late = createStreamState();
+	seedView(view([], {}), late);
+	assert.deepEqual(
+		viewFrames(failed, late).filter((frame) => frame.event === "error"),
+		[{ event: "error", data: { error: "run unanswered", reason: "model_error", detail: "401: Missing Authentication header" } }],
+	);
+	assert.deepEqual(viewFrames(failed, late), []);
+
+	const attached = createStreamState();
+	seedView(failed, attached);
+	assert.deepEqual(viewFrames(failed, attached), []);
+});
+
+test("tool call ids are scoped per attachment, as the app's part list keys on them", () => {
+	const first = createStreamState("s1");
+	const second = createStreamState("s2");
+	const start = (state) => viewFrames(view([], { tools: [{ callId: "call_0", name: "read", status: "running" }] }), state).find((frame) => frame.event === "tool_start");
+	assert.equal(start(first).data.callId, "s1:call_0");
+	assert.equal(start(second).data.callId, "s2:call_0");
 });

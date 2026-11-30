@@ -86,13 +86,31 @@ From here the clone, the pushes, and the updates are on the phone. Chat edits th
 - [x] pi-durable brain with durable storage (SQLite) and crash resume
 - [x] **The APK carries its own Node 24 runtime — no Termux** (verified on an Android arm64 device: `/health` from the bundled Node)
 - [x] App launches and supervises the brain, with live status + a visible log
-- [x] **The real pi-durable brain runs inside the APK** (bundled to one 5.5 MB file; SQLite storage persists across app updates and restarts)
+- [x] **The real pi-durable brain runs inside the APK** (bundled to one 6.8 MB file; SQLite storage persists across app updates and restarts)
 - [x] **A real model round-trip on-device** (verified with the user's API key)
 - [x] **The agent has coding tools** (`read`/`write`/`edit`/`bash`) working against a git clone of this repo, on the phone
 - [x] **Review → commit → push from the app** (isomorphic-git, so no git binary is needed on Android)
 - [x] **In-app updates** — CI publishes a rolling `latest` release and the app installs it itself
 - [x] Provider dropdown instead of a free-text field (list served by the brain's `GET /providers`)
-- [x] **Streaming chat** — the reply fills in as the model speaks (`POST /chat/stream`, deltas from pi-durable's event watch), with the model's thinking in a collapsible block, hidden by default
+- [x] **Streaming chat** — the reply fills in as the model speaks (`POST /chat/stream`, deltas read off
+  pi-durable's conversation view), with the model's thinking in a collapsible block, hidden by default
+
+## Keeping pi current
+
+The brain is three pinned pi packages — `pi-durable`, `pi-ai` (the model catalog) and `chord`.
+Pi releases often, and its API is not frozen: a bump is a real change, not a version edit.
+The current pins are **1.7.0**, and the last two jumps taught these rules:
+
+- **A renderer reads state, not events.** Pi 1.5 removed `watchEvents()`. `brain/stream.mjs` now
+  reduces successive conversation views — `conversation.watch()`, whose `docs["pi.live"]` holds the
+  in-flight partial, the tool round and whether the run is busy — into the app's SSE frames. The app's
+  reducer and its chat tabs did not change for it: the frames are the contract, and pi is behind them.
+- **The tool schemas are pi's.** `defineTool` takes JSON Schema from `@earendil-works/pi-schema`
+  (`obj`, `str`, `opt`), not TypeBox.
+- **A database written by a newer pi is not meant to be opened by an older one.** Upgrading the app
+  migrates the phone's `session.sqlite`; installing an older APK over it does not. Pi's catalog of
+  models ships inside `pi-ai`, so a new model arrives with a pi release: bump, build, update.
+  Settings shows the date that catalog was generated, so a stale list is visible.
 
 ## How the bundled Node works
 
@@ -115,7 +133,7 @@ The native libs are **not committed** (they are ~89 MB); CI or `tools/prepare-no
 them.
 
 The brain itself is bundled by `tools/bundle-brain.sh` with esbuild: `brain/server.mjs` plus its
-`node_modules` become one ~4.5 MB `main.mjs` (instead of ~115 MB of packages), so the app unpacks a
+`node_modules` become one ~6.8 MB `main.mjs` (instead of ~115 MB of packages), so the app unpacks a
 single file and runs it.
 
 ## Brain data
@@ -168,6 +186,7 @@ Or just push — GitHub Actions does both and uploads the APK as an artifact.
 - **Git is the safety net.** Every change is a diff you approve before it lands. "It broke itself" is
   one revert away.
 - **Experimental dependency.** pi-durable is experimental and its API changes between releases.
-  Versions are pinned exactly in `brain/package.json`.
+  Versions are pinned exactly in `brain/package.json`, and [Keeping pi current](#keeping-pi-current)
+  records what a bump touches.
 
 _This commit was made from the app itself._

@@ -1,7 +1,7 @@
 // Commit, push, and build status as tools the model can call from chat.
 // Pushing main is what starts the GitHub Actions APK build. The phone still
 // installs that APK itself; these tools only get the release published.
-import { Type } from "typebox";
+import { obj, opt, str } from "@earendil-works/pi-schema";
 import { defineTool } from "@earendil-works/pi-durable";
 import * as gitDefault from "./git.mjs";
 
@@ -98,8 +98,8 @@ export function createShipTools({ dir, credentials, onPushed, git = gitDefault, 
 		name: "commit",
 		description:
 			"Commit every change in the working copy. Use only when the user asked to commit, push, ship, or update the app. Does not push, and does not start a build.",
-		parameters: Type.Object({
-			message: Type.String({ description: "Commit message" }),
+		parameters: obj({
+			message: str({ description: "Commit message" }),
 		}),
 		executionMode: "sequential",
 		async execute(args) {
@@ -119,7 +119,7 @@ export function createShipTools({ dir, credentials, onPushed, git = gitDefault, 
 		name: "push",
 		description:
 			"Push main to GitHub. This starts the GitHub Actions build that publishes a new APK. Use only when the user asked to push, ship, or update the app. Commit first if there are uncommitted changes. You cannot install the APK; the user does that from Settings → Brain.",
-		parameters: Type.Object({}),
+		parameters: obj({}),
 		executionMode: "sequential",
 		async execute() {
 			try {
@@ -155,8 +155,8 @@ export function createShipTools({ dir, credentials, onPushed, git = gitDefault, 
 		name: "build",
 		description:
 			"Check the GitHub Actions run for a pushed commit. Omit sha to check the current HEAD. Call again later to see whether it is queued, running, built, or failed. A successful build is not installed until the user taps Install under Settings → Brain.",
-		parameters: Type.Object({
-			sha: Type.Optional(Type.String({ description: "Commit to check. Omit to check the current HEAD." })),
+		parameters: obj({
+			sha: opt(str({ description: "Commit to check. Omit to check the current HEAD." })),
 		}),
 		async execute(args) {
 			try {

@@ -5,6 +5,16 @@ import { join } from "node:path";
 import test from "node:test";
 import { clipTitle, loadBook, phaseFromLive, saveBook, withRoot } from "../sessions.mjs";
 
+test("phaseFromLive ignores a failure that outlives the run, and a parked call is still thinking", () => {
+	// pi 1.5 keeps `runFailure` in pi.live until the next run starts, and a tool
+	// may park (`sleeping`, `waiting`) instead of running. Neither is work the
+	// model is doing now.
+	assert.equal(phaseFromLive({ runFailure: { taskId: "t", reason: "model_error" } }), "idle");
+	assert.equal(phaseFromLive({ run: { taskId: "t" }, tools: [{ status: "sleeping" }] }), "thinking");
+	assert.equal(phaseFromLive({ run: { taskId: "t" }, tools: [{ status: "waiting" }] }), "thinking");
+	assert.equal(phaseFromLive({ run: { taskId: "t" }, tools: [{ status: "pending" }] }), "responding");
+});
+
 test("clipTitle keeps a short line and caps a long one", () => {
 	assert.equal(clipTitle("  fix the\nscroll  "), "fix the scroll");
 	assert.equal(clipTitle(""), "");

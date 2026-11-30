@@ -27,6 +27,8 @@ export function phaseFromLive(live) {
 		if (block.type === "toolCall") return "responding";
 		if (block.type === "thinking") return "thinking";
 	}
+	// A call that parks (`sleeping`, `waiting`) is not work happening now, so it
+	// leaves the line on thinking rather than pretending the model is answering.
 	const tools = live.tools ?? [];
 	if (tools.some((tool) => tool.status === "running" || tool.status === "pending")) return "responding";
 	return "thinking";

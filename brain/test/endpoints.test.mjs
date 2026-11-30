@@ -31,12 +31,21 @@ function sseChunk(res, id, delta, finishReason = null) {
 
 before(async () => {
 	fake = createServer((req, res) => {
-		if (req.method === "GET" && req.url === "/v1/models") {
+		// A llama.cpp that has not loaded a gguf yet answers its model list late, so
+			// a model chosen in the same breath as the endpoint must not wait on it.
+			if (req.method === "GET" && req.url === "/slow/v1/models") {
+				setTimeout(() => {
+					res.writeHead(200, { "Content-Type": "application/json" });
+					res.end(JSON.stringify({ data: [{ id: "slow-model" }] }));
+				}, 500);
+				return;
+			}
+			if (req.method === "GET" && req.url === "/v1/models") {
 			res.writeHead(200, { "Content-Type": "application/json" });
 			res.end(JSON.stringify({ data: [{ id: "fake-model" }] }));
 			return;
 		}
-		if (req.method === "POST" && req.url === "/v1/chat/completions") {
+		if (req.method === "POST" && req.url.endsWith("/chat/completions")) {
 			res.writeHead(200, { "Content-Type": "text/event-stream" });
 			sseChunk(res, "c1", { role: "assistant", content: "Hello" });
 			sseChunk(res, "c1", { content: " world" });
@@ -132,6 +141,19 @@ test("GET /chat/history maps the transcript to ordered parts", async () => {
 			{ kind: "text", text: "Hello world" },
 		],
 	);
+});
+
+test("a model chosen before its endpoint has reported is still usable", async () => {
+	const fakeSlow = `${fakeBase.replace("/v1", "")}/slow/v1`;
+	const saved = await postJson("/config", {
+		endpoints: [{ name: "Slow", baseUrl: fakeSlow }],
+		provider: "slow",
+		model: "slow-model",
+	});
+	assert.equal(saved.status, 200);
+	const chat = await postJson("/chat", { message: "hi" });
+	assert.equal(chat.status, 200, JSON.stringify(chat.body));
+	assert.equal(chat.body.reply, "Hello world");
 });
 
 test("aborting an idle conversation succeeds as a no-op", async () => {

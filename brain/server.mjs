@@ -34,11 +34,11 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { resolveTarget } from "./repos.mjs";
-import { fetchContextWindow, fetchModels, registerCustomEndpoints, slugify } from "./providers.mjs";
+import { ENV_BY_PROVIDER, fetchContextWindow, fetchModels, registerCustomEndpoints, slugify } from "./providers.mjs";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { builtinModels } from "@earendil-works/pi-ai/providers/all";
-import { createRegistry, defineExtension, Harness, LiveDoc, section, watchEvents } from "@earendil-works/pi-durable";
-import { createStreamState, freshStreamPrefix, seedPartial, sseFrame, toStreamEvents } from "./stream.mjs";
+import { createRegistry, defineExtension, Harness, LiveDoc, section } from "@earendil-works/pi-durable";
+import { createStreamState, freshStreamPrefix, seedView, sseFrame, viewFrames } from "./stream.mjs";
 import { clipTitle, loadBook, phaseFromLive, saveBook, withRoot } from "./sessions.mjs";
 import { toParts } from "./transcript.mjs";
 import { NodeExecutionEnv } from "@earendil-works/pi-durable/env/node";
@@ -67,55 +67,7 @@ const WORKSPACE = process.env.WORKSPACE ?? join(DATA_DIR, "workspace");
 const SHELL = process.env.SHELL_PATH ?? "/system/bin/sh";
 mkdirSync(WORKSPACE, { recursive: true });
 
-/**
- * provider id -> env var that provider's api-key auth reads.
- * Matches the env vars in pi's built-in factories (packages/ai/src/providers).
- * OpenAI Codex is omitted: it authenticates with a ChatGPT subscription, not a key.
- * A few providers share one variable (Moonshot, OpenCode, Qwen, Cloudflare).
- */
-const ENV_BY_PROVIDER = {
-	"amazon-bedrock": "AWS_BEARER_TOKEN_BEDROCK",
-	"ant-ling": "ANT_LING_API_KEY",
-	anthropic: "ANTHROPIC_API_KEY",
-	azure: "AZURE_OPENAI_API_KEY",
-	baseten: "BASETEN_API_KEY",
-	cerebras: "CEREBRAS_API_KEY",
-	"cloudflare-ai-gateway": "CLOUDFLARE_API_KEY",
-	"cloudflare-workers-ai": "CLOUDFLARE_API_KEY",
-	deepseek: "DEEPSEEK_API_KEY",
-	fireworks: "FIREWORKS_API_KEY",
-	"github-copilot": "COPILOT_GITHUB_TOKEN",
-	google: "GEMINI_API_KEY",
-	"google-vertex": "GOOGLE_CLOUD_API_KEY",
-	groq: "GROQ_API_KEY",
-	huggingface: "HF_TOKEN",
-	"kimi-coding": "KIMI_API_KEY",
-	meta: "META_API_KEY",
-	minimax: "MINIMAX_API_KEY",
-	"minimax-cn": "MINIMAX_CN_API_KEY",
-	mistral: "MISTRAL_API_KEY",
-	moonshotai: "MOONSHOT_API_KEY",
-	"moonshotai-cn": "MOONSHOT_API_KEY",
-	nvidia: "NVIDIA_API_KEY",
-	openai: "OPENAI_API_KEY",
-	opencode: "OPENCODE_API_KEY",
-	"opencode-go": "OPENCODE_API_KEY",
-	openrouter: "OPENROUTER_API_KEY",
-	"qwen-token-plan": "QWEN_TOKEN_PLAN_API_KEY",
-	"qwen-token-plan-cn": "QWEN_TOKEN_PLAN_CN_API_KEY",
-	"qwen-token-plan-individual": "QWEN_TOKEN_PLAN_API_KEY",
-	radius: "RADIUS_API_KEY",
-	together: "TOGETHER_API_KEY",
-	typesafe: "TYPESAFE_API_KEY",
-	"vercel-ai-gateway": "AI_GATEWAY_API_KEY",
-	xai: "XAI_API_KEY",
-	xiaomi: "XIAOMI_API_KEY",
-	"xiaomi-token-plan-ams": "XIAOMI_TOKEN_PLAN_AMS_API_KEY",
-	"xiaomi-token-plan-cn": "XIAOMI_TOKEN_PLAN_CN_API_KEY",
-	"xiaomi-token-plan-sgp": "XIAOMI_TOKEN_PLAN_SGP_API_KEY",
-	zai: "ZAI_API_KEY",
-	"zai-coding-cn": "ZAI_CODING_CN_API_KEY",
-};
+
 
 const DEFAULT_CONFIG = {
 	provider: "openai",
@@ -176,6 +128,20 @@ function syncCustomEndpoints() {
 			contextWindow: customWindows.get(slugify(e?.name)),
 		})),
 	);
+}
+
+/**
+ * Register a model id the endpoint has not reported yet, so choosing a model
+ * never waits on its probe. The probe of a llama.cpp server that has not loaded
+ * a gguf reports nothing, and a model picked seconds after the endpoint is
+ * saved would otherwise fail the run with `no_model`.
+ */
+function ensureCustomModel(slug, modelId) {
+	if (!modelId) return;
+	const ids = customModels.get(slug) ?? [];
+	if (ids.includes(modelId)) return;
+	customModels.set(slug, [...ids, modelId]);
+	syncCustomEndpoints();
 }
 
 async function probeEndpoint(endpoint) {
@@ -411,20 +377,22 @@ async function writeStream(res, conversation, message) {
 			"Cache-Control": "no-store",
 			Connection: "keep-alive",
 		});
-		const live = await harness.snapshot(LiveDoc, conversation.id, ctx).catch(() => undefined);
-		const phase = phaseFromLive(live);
-		send("status", { busy: phase !== "idle", phase });
-
+		// One attachment, then the view: its first value says where the run stands,
+		// and commits made before the listener is installed arrive folded into the
+		// next one, so nothing between the two is lost.
 		const state = createStreamState(freshStreamPrefix());
-		stream = await watchEvents(harness, conversation.id, ctx);
-		for (const frame of seedPartial(stream.snapshot.generation?.message, state)) send(frame.event, frame.data);
-		stream.start(async (events) => {
+		stream = await conversation.watch(ctx);
+		const live = stream.value?.docs?.["pi.live"] ?? {};
+		const phase = phaseFromLive(live);
+		send("status", { busy: live.run !== undefined, phase });
+		for (const frame of seedView(stream.value, state)) send(frame.event, frame.data);
+		stream.start(async (call) => {
 			try {
-				for (const frame of toStreamEvents(events, state)) send(frame.event, frame.data);
-				if (events.some((event) => event.type === "run_end")) send("status", { busy: false, phase: "idle" });
-				else if (events.some((event) => event.type === "run_start")) send("status", { busy: true, phase: "thinking" });
+				// A view that could not compute keeps its last value; the next one replaces it.
+				if (call.kind !== "value") return;
+				for (const frame of viewFrames(call.value, state)) send(frame.event, frame.data);
 			} catch {
-				// a bad event batch must not take the watch down
+				// a bad view batch must not take the watch down
 			}
 		});
 
@@ -640,6 +608,10 @@ const server = createServer(async (req, res) => {
 			// background; the first /models request fills it in if the probe
 			// has not landed yet.
 			for (const endpoint of body.endpoints ?? []) void probeEndpoint(endpoint);
+			// …and the model chosen in the same request does not wait for it.
+			if ((config.endpoints ?? []).some((e) => slugify(e?.name) === config.provider)) {
+				ensureCustomModel(config.provider, config.model);
+			}
 			await configureSessions();
 			return json(res, 200, { ok: true, provider: config.provider, model: config.model });
 		}
@@ -658,13 +630,7 @@ const server = createServer(async (req, res) => {
 				// A model id the endpoint has not reported yet (a hand-typed name)
 				// is registered on demand so the run can start.
 				const endpoint = (config.endpoints ?? []).find((e) => slugify(e?.name) === config.provider);
-				if (endpoint && config.model) {
-					const ids = customModels.get(config.provider) ?? [];
-					if (!ids.includes(config.model)) {
-						customModels.set(config.provider, [...ids, config.model]);
-						syncCustomEndpoints();
-					}
-				}
+				if (endpoint) ensureCustomModel(config.provider, config.model);
 				await conversation.configure({ model: { provider: config.provider, modelId: config.model }, cwd: WORKSPACE }, ctx);
 			}
 		}

@@ -4,7 +4,8 @@ import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test, { after, before } from "node:test";
-import { builtinModels } from "@earendil-works/pi-ai/providers/all";
+import { builtinModels, builtinProviders } from "@earendil-works/pi-ai/providers/all";
+import { ENV_BY_PROVIDER, NO_KEY_PROVIDERS } from "../providers.mjs";
 
 const pi = builtinModels();
 const piProviders = pi.getProviders().map((provider) => provider.id);
@@ -36,6 +37,17 @@ before(async () => {
 });
 
 after(() => child?.kill());
+
+test("every pi provider knows its env var, and the map knows no provider pi lacks", () => {
+	// The brain hands a saved key to a built-in provider through that provider's
+	// own env var. When pi renames a provider or adds one, the map goes stale in
+	// silence and the model answers "no key" — so pin both directions.
+	const ids = builtinProviders().map((provider) => provider.id);
+	const missing = ids.filter((id) => !ENV_BY_PROVIDER[id] && !NO_KEY_PROVIDERS.includes(id));
+	assert.deepEqual(missing, [], `pi 1.7 providers with no env var: ${missing.join(", ")}`);
+	const stale = Object.keys(ENV_BY_PROVIDER).filter((id) => !ids.includes(id));
+	assert.deepEqual(stale, [], `providers the map names that pi no longer has: ${stale.join(", ")}`);
+});
 
 test("GET /providers lists every built-in pi provider, in pi's order", async () => {
 	const res = await fetch(`${base}/providers`);
