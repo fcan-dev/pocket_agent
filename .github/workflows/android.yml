@@ -114,18 +114,9 @@ jobs:
           VERSION_NAME: ${{ steps.version.outputs.name }}
         run: ./gradlew assembleDebug --no-daemon --stacktrace
 
-      # The release below carries the APK the phone installs, so this artifact is a
-      # duplicate for when publishing fails. At ~46 MB a build, the default 90-day
-      # retention blows the free plan's 500 MB storage quota and then every build
-      # fails here — keep it for one day only.
-      - name: Upload APK artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: pocket-agent-debug
-          path: app/build/outputs/apk/debug/*.apk
-          if-no-files-found: error
-          retention-days: 1
-
+      # The release is the product — the phone installs it and updates from it — so it
+      # comes first. It used to sit behind a 46 MB artifact upload, and when that hit
+      # the Actions storage quota every build died before publishing anything.
       # A real release of the version in the project, not a prerelease build.
       # The phone still polls the `latest` tag, and still reads "Automated build N"
       # to decide whether the APK is newer. The vX.Y.Z tag is the named release
@@ -151,3 +142,15 @@ jobs:
               --title "$VERSION_NAME" \
               --notes "$NOTES"
           fi
+
+      # Only when publishing failed: the same APK, reachable another way. On a normal
+      # build nothing is uploaded, so the free plan's 500 MB artifact quota can never
+      # block a release again.
+      - name: Upload APK artifact
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: pocket-agent-debug
+          path: app/build/outputs/apk/debug/*.apk
+          if-no-files-found: ignore
+          retention-days: 1
