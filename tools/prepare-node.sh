@@ -13,14 +13,17 @@ CACHE="${NODE_ANDROID_CACHE:-$ROOT/.cache/node-android}"
 BASE="https://packages.termux.dev/apt/termux-main"
 
 # package -> "debFilename|libPath:newName"
+# Pinned against Termux's live pool, which keeps only current versions: when a URL
+# below 404s, `bash tools/check-node-pins.sh` prints the filename it serves now, and
+# the versioned .so names further down move with the pin.
 DEBS=(
-	"pool/main/n/nodejs-lts/nodejs-lts_24.18.0-1_aarch64.deb"
+	"pool/main/n/nodejs-lts/nodejs-lts_24.22.3_aarch64.deb"
 	"pool/main/libc/libc++/libc++_30_aarch64.deb"
 	"pool/main/o/openssl/openssl_1:3.6.5_aarch64.deb"
-	"pool/main/c/c-ares/c-ares_1.34.8_aarch64.deb"
-	"pool/main/libi/libicu/libicu_78.3_aarch64.deb"
-	"pool/main/libs/libsqlite/libsqlite_3.54.1_aarch64.deb"
-	"pool/main/z/zlib/zlib_1.3.2_aarch64.deb"
+	"pool/main/c/c-ares/c-ares_1.34.9_aarch64.deb"
+	"pool/main/libi/libicu/libicu_79.1_aarch64.deb"
+	"pool/main/libs/libsqlite/libsqlite_3.54.1-2_aarch64.deb"
+	"pool/main/z/zlib/zlib_1.4_aarch64.deb"
 )
 
 mkdir -p "$CACHE/debs" "$CACHE/ext"
@@ -47,10 +50,10 @@ copy "$P/c-ares/data/data/com.termux/files/usr/lib/libcares.so"                 
 copy "$P/openssl/data/data/com.termux/files/usr/lib/libcrypto.so.3"                       libcrypto.so
 copy "$P/openssl/data/data/com.termux/files/usr/lib/libssl.so.3"                          libssl.so
 copy "$P/libsqlite/data/data/com.termux/files/usr/lib/libsqlite3.so.3.54.1"               libsqlite3.so
-copy "$P/zlib/data/data/com.termux/files/usr/lib/libz.so.1.3.2"                           libz.so
-copy "$P/libicu/data/data/com.termux/files/usr/lib/libicui18n.so.78.3"                    libicui18n.so
-copy "$P/libicu/data/data/com.termux/files/usr/lib/libicuuc.so.78.3"                      libicuuc.so
-copy "$P/libicu/data/data/com.termux/files/usr/lib/libicudata.so.78.3"                    libicudata.so
+copy "$P/zlib/data/data/com.termux/files/usr/lib/libz.so.1.4"                             libz.so
+copy "$P/libicu/data/data/com.termux/files/usr/lib/libicui18n.so.79.1"                    libicui18n.so
+copy "$P/libicu/data/data/com.termux/files/usr/lib/libicuuc.so.79.1"                      libicuuc.so
+copy "$P/libicu/data/data/com.termux/files/usr/lib/libicudata.so.79.1"                    libicudata.so
 
 chmod 644 "$OUT"/*.so
 echo "== patching ELF string tables"
