@@ -47,9 +47,13 @@ import dev.fcan.pocketagent.Endpoint
 import dev.fcan.pocketagent.Health
 import dev.fcan.pocketagent.Settings
 import dev.fcan.pocketagent.Update
+import dev.fcan.pocketagent.Provisioning
+import dev.fcan.pocketagent.catalogLabel
 import dev.fcan.pocketagent.parseEndpoints
+import dev.fcan.pocketagent.parseProvisioning
 import dev.fcan.pocketagent.parsePromptSections
 import dev.fcan.pocketagent.parseSystemPrompt
+import dev.fcan.pocketagent.sourceLabel
 import dev.fcan.pocketagent.slug
 import kotlinx.coroutines.launch
 import org.json.JSONArray
@@ -113,7 +117,9 @@ fun SettingsScreen(
 					baseUrl = baseUrl,
 					providers = providers,
 					endpoints = parseEndpoints(configJson ?: ""),
+					provisioning = parseProvisioning(configJson ?: ""),
 					onSaveSettings = onSaveSettings,
+					onConfigChanged = onConfigChanged,
 					onSaveEndpoints = { list ->
 						scope.launch {
 							val arr = JSONArray()
@@ -186,7 +192,9 @@ private fun EndpointTab(
 	baseUrl: String,
 	providers: List<String>?,
 	endpoints: List<Endpoint>,
+	provisioning: Provisioning,
 	onSaveSettings: (Settings) -> Unit,
+	onConfigChanged: () -> Unit,
 	onSaveEndpoints: (List<Endpoint>) -> Unit,
 ) {
 	var provider by remember { mutableStateOf(settings.provider) }
@@ -195,6 +203,9 @@ private fun EndpointTab(
 	var models by remember { mutableStateOf<List<String>?>(null) }
 	var providerExpanded by remember { mutableStateOf(false) }
 	var modelExpanded by remember { mutableStateOf(false) }
+	var syncing by remember { mutableStateOf(false) }
+	var syncNote by remember { mutableStateOf("") }
+	val scope = rememberCoroutineScope()
 
 	// A provider's model list is a property of the server: ask for it when the
 	// selection changes. Built-ins answer from the catalog; custom endpoints
@@ -290,12 +301,72 @@ private fun EndpointTab(
 			value = apiKey,
 			onValueChange = { apiKey = it },
 			label = { Text("API key" + if (isCustom) " (not needed for local endpoints)" else "") },
+			supportingText = { Text(if (apiKey.isBlank()) "empty keeps the key already in use" else "saving replaces it") },
 			modifier = Modifier.fillMaxWidth(),
 			shape = ShapeScale.cardShape,
 			singleLine = true,
 			visualTransformation = PasswordVisualTransformation(),
 			keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
 		)
+
+		// Where each value is coming from. A fork build reads its model key off
+		// the repo's Actions variables, so the screen has to say so — otherwise a
+		// field that looks empty is a mystery, and a value that will not budge
+		// looks like a bug.
+		val prov = provisioning
+		Row(
+			modifier = Modifier.fillMaxWidth(),
+			horizontalArrangement = Arrangement.SpaceBetween,
+			verticalAlignment = Alignment.CenterVertically,
+		) {
+			Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+				Text(
+					"key: ${sourceLabel(prov, "apiKey", prov.keySet)}   model: ${sourceLabel(prov, "model", model.isNotBlank())}",
+					style = MaterialTheme.typography.labelSmall,
+					color = TextFaint,
+				)
+				catalogLabel(prov.catalogGeneratedAt).takeIf { it.isNotEmpty() }?.let {
+					Text(it, style = MaterialTheme.typography.labelSmall, color = TextFaint)
+				}
+				// A warning is a thing to fix, so it wears the same colour the app
+				// uses everywhere something is wrong.
+				prov.warnings.forEach {
+					Text(it, style = MaterialTheme.typography.labelSmall, color = Danger)
+				}
+				if (syncNote.isNotEmpty()) {
+					Text(syncNote, style = MaterialTheme.typography.labelSmall, color = TextMuted)
+				}
+			}
+			TextButton(
+				enabled = !syncing,
+				onClick = {
+					syncing = true
+					scope.launch {
+						val report = runCatching { Brain.syncSecrets(baseUrl) }
+						syncing = false
+						syncNote = report.getOrNull()?.let { raw ->
+							val p = parseProvisioning(raw)
+							listOfNotNull(
+								p.variables.takeIf { it.isNotEmpty() }?.let { "read ${it.joinToString(", ")}" },
+								p.warnings.firstOrNull(),
+							).joinToString(" · ")
+						} ?: "the repo could not be read"
+					}
+				},
+			) { Text("Sync") }
+		}
+		if (prov.overridden.isNotEmpty()) {
+			TextButton(
+				onClick = {
+					onBusyChange(true)
+					scope.launch {
+						runCatching { Brain.saveConfig(baseUrl, JSONObject().put("overridden", JSONArray())) }
+						onConfigChanged()
+						syncNote = "GitHub's values are in charge again"
+					}
+				},
+			) { Text("Follow GitHub again") }
+		}
 
 		Button(
 			shape = ShapeScale.pill,

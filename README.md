@@ -61,9 +61,49 @@ The repo is private. Forking needs access, and the fork stays private. Your own 
 
 4. **Push any commit to `main` on the fork.** That runs the workflow and publishes `pocket-agent.apk` on the rolling `latest` release. Download it while logged in (the repo is private) and install it. Android asks once for permission to install unknown apps.
 
-5. **Open the app.** The working copy was packed from that build, so Settings → Your GitHub repo already shows your fork. Paste a personal access token with contents read and write on that repo, and save. Under Settings → Endpoint, set the provider, model, and API key.
+5. **Give the fork its credentials**, in the same place (**Settings → Secrets and variables → Actions**):
+
+   | Secret | Value |
+   |---|---|
+   | `POCKET_BOOTSTRAP_TOKEN` | a fine-grained personal access token for the fork: Contents read/write, no delete, no org access, an expiry date |
+
+   | Variable | Value |
+   |---|---|
+   | `POCKET_MODEL_KEY` | the key for your model provider |
+   | `POCKET_PROVIDER` | a built-in id (`openrouter`, `openai`, `anthropic`, …) or a local endpoint name |
+   | `POCKET_MODEL` | a model id, e.g. `openrouter/openai/gpt-5-mini` |
+   | `POCKET_BASE_URL` | only for a custom OpenAI-compatible server; the brain registers it as an endpoint |
+
+6. **Push any commit to `main` again**, so a build that carries those settings is published, and install that APK. Open it: the repo, the model and the key are already there. From the phone you only choose *which* model, if you want something other than `POCKET_MODEL`.
 
 From here the clone, the pushes, and the updates are on the phone. Chat edits the fork, the Git screen is where you review and push, and Settings → Brain offers the next APK. See [Editing its own source](#editing-its-own-source).
+
+## Where the keys live
+
+Nothing about the model is typed on the phone. The build knows one credential, and everything else is read at
+startup from the repo it was built from:
+
+| | where it lives | why |
+|---|---|---|
+| GitHub token | a **secret**, baked into the APK by `tools/bake-bootstrap.sh` | Actions secrets are write-only through the API, so it cannot be read back off GitHub; it is the only thing worth putting in the APK |
+| model key, provider, model, endpoint URL | repository **variables**, read by the brain with that token | rotatable without rebuilding: change the variable, tap **Sync** in Settings, the phone has a new key |
+
+`GET /config` and `POST /chat` never carry the key out of the brain, so Settings shows where a value came from
+rather than the value: *from POCKET_MODEL_KEY* or *set on this phone*. Saving in Settings takes a field over from
+GitHub — **Follow GitHub again** hands it back. An empty API key field keeps the key that is already in use, so
+saving other settings cannot wipe it.
+
+Two guards, because the phone now holds real keys and the agent can write to a repo it can push:
+
+- A push is refused while the working copy contains a string the phone was given (`brain/leakcheck.mjs`), from the
+  app, from the Git screen, or from the agent's own `push` tool. It says which files, and which keys.
+- CI scans the APK's own assets for anything token-shaped (`node brain/leakcheck.mjs shapes …`), so a developer's
+  key cannot ride along in the brain bundle. The baked token is the one file it does not scan.
+
+The honest limit: the baked token is in the APK, and an APK can be unpacked. What it can reach is one repo — read
+it, read its variables, push to it — so keep it scoped to that repo, with an expiry, and keep the model key out of
+the build. A fork that sets no secret behaves as before: paste a token in Settings, paste a key, both stored in the
+brain's own `config.json` on the device.
 
 ## Layout
 
@@ -94,6 +134,9 @@ From here the clone, the pushes, and the updates are on the phone. Chat edits th
 - [x] Provider dropdown instead of a free-text field (list served by the brain's `GET /providers`)
 - [x] **Streaming chat** — the reply fills in as the model speaks (`POST /chat/stream`, deltas read off
   pi-durable's conversation view), with the model's thinking in a collapsible block, hidden by default
+- [x] **Fork provisioning** — one scoped GitHub token baked at build time; model key, provider and model read at
+  startup from the fork's Actions variables; Settings shows provenance and can override or hand control back
+- [x] **Push guard** — a commit or push carrying a key the phone was given is refused, by the app and by the agent
 
 ## Keeping pi current
 

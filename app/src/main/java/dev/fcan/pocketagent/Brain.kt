@@ -22,6 +22,11 @@ data class Health(
 	val changedFiles: Int,
 	val build: String,
 	val repoUrl: String = "",
+	/** Where the model key in use came from: a variable name, "settings", or "none". */
+	val keySource: String = "none",
+	val bootstrap: Boolean = false,
+	val provisioned: List<String> = emptyList(),
+	val catalogGeneratedAt: String = "",
 )
 
 /** Talks to the brain running on the phone at [Settings.brainUrl]. */
@@ -85,20 +90,23 @@ object Brain {
 				changedFiles = json.optInt("changedFiles", 0),
 				build = json.optString("build", ""),
 				repoUrl = json.optString("repoUrl", ""),
+				keySource = json.optString("keySource", "none"),
+				bootstrap = json.optBoolean("bootstrap", false),
+				provisioned = json.optJSONArray("provisioned").toStringList(),
+				catalogGeneratedAt = json.optString("catalogGeneratedAt", ""),
 			)
 		} catch (t: Throwable) {
 			null
 		}
 	}
 
-	suspend fun chat(settings: Settings, message: String): String {
-		val body = JSONObject()
-			.put("message", message)
-			.put("provider", settings.provider)
-			.put("model", settings.model)
-			.put("apiKey", settings.apiKey)
-		return JSONObject(call(settings.brainUrl, "/chat", "POST", body, 600_000)).optString("reply", "")
-	}
+	/**
+	 * One non-streaming turn. It carries only the message: the brain holds the
+	 * endpoint, the model and the key, and pushing a copy from the app's own
+	 * preferences would quietly undo what the fork's GitHub variables say.
+	 */
+	suspend fun chat(baseUrl: String, message: String): String =
+		JSONObject(call(baseUrl, "/chat", "POST", JSONObject().put("message", message), 600_000)).optString("reply", "")
 
 	/**
 	 * One streaming chat turn. Each server frame is handed to [onFrame] untouched
@@ -110,18 +118,11 @@ object Brain {
 	 */
 	suspend fun chatStream(
 		baseUrl: String,
-		provider: String,
-		model: String,
-		apiKey: String,
 		message: String,
 		sessionId: String? = null,
 		onFrame: (name: String, data: JSONObject) -> Unit,
 	) = withContext(Dispatchers.IO) {
-		val body = JSONObject()
-			.put("message", message)
-			.put("provider", provider)
-			.put("model", model)
-			.put("apiKey", apiKey)
+		val body = JSONObject().put("message", message)
 		val path = if (sessionId.isNullOrBlank()) "/chat/stream" else "/sessions/${enc(sessionId)}/stream"
 		val conn = open("${baseUrl.trimEnd('/')}$path", "POST", 600_000)
 		try {
@@ -158,6 +159,11 @@ object Brain {
 			val line = reader.readLine() ?: break
 			parser.feed(line)?.let { event -> onFrame(event.name, event.data) }
 		}
+	}
+
+	private fun org.json.JSONArray?.toStringList(): List<String> {
+		val arr = this ?: return emptyList()
+		return (0 until arr.length()).map { arr.optString(it) }
 	}
 
 	private fun enc(id: String): String = java.net.URLEncoder.encode(id, "UTF-8")
@@ -246,6 +252,29 @@ object Brain {
 		if (token.isNotBlank()) body.put("repoToken", token)
 		return saveConfig(baseUrl, body)
 	}
+
+	/**
+	 * Re-read the fork's Actions variables: what a key rotated on GitHub arrives
+	 * through. Returns the report of which landed and what overrode them.
+	 */
+	suspend fun syncSecrets(baseUrl: String): String =
+		call(baseUrl, "/secrets/sync", "POST", JSONObject(), 30_000)
+
+	/**
+	 * The repo token the brain holds, for reading a private release and pushing.
+	 * It is handed out only to the app that launched this brain with a matching
+	 * per-launch token, because every app on the phone can reach this port.
+	 */
+	suspend fun githubToken(baseUrl: String, localToken: String): String = runCatching {
+		val text = withContext(Dispatchers.IO) {
+			val conn = open("${baseUrl.trimEnd('/')}/auth/github-token", "GET", 8_000)
+			conn.setRequestProperty("X-Pocket-Token", localToken)
+			val (code, body) = read(conn)
+			if (code !in 200..299) error("HTTP $code")
+			body
+		}
+		JSONObject(text).optString("token")
+	}.getOrDefault("")
 
 	/** The brain's config, raw: endpoints and the prompt preview live here. */
 	suspend fun fetchConfig(baseUrl: String): String =

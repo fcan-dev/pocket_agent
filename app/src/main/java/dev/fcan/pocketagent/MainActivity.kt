@@ -102,6 +102,10 @@ fun PocketAgentApp() {
 	// Settings data.
 	var providers by remember { mutableStateOf<List<String>?>(null) }
 	var configJson by remember { mutableStateOf<String?>(null) }
+	// The repo token the brain holds — baked into this APK by the fork's Actions
+	// secret, or typed in Settings. The app asks for it once per brain launch,
+	// with the token it generated when it started that brain.
+	var brainToken by remember { mutableStateOf("") }
 	var settingsTick by remember { mutableStateOf(0) }
 
 	val scope = rememberCoroutineScope()
@@ -251,10 +255,20 @@ fun PocketAgentApp() {
 		runCatching { Brain.saveRepo(settings.brainUrl, settings.repoUrl, settings.repoToken) }
 	}
 
+	// Take the token back from the brain: a fork build carries one, so the app
+	// reads its own private release and pushes without the user ever pasting it.
+	LaunchedEffect(health?.build, settings.brainUrl) {
+		if (health == null) return@LaunchedEffect
+		brainToken = Brain.githubToken(settings.brainUrl, BrainProcess.localToken)
+	}
+
+	// Settings wins when the user typed a token; otherwise the brain's is used.
+	val pushToken = settings.repoToken.ifBlank { brainToken }
+
 	// Poll the rolling release so a new build can install itself.
-	LaunchedEffect(settings.repoUrl, settings.repoToken) {
+	LaunchedEffect(settings.repoUrl, pushToken) {
 		while (true) {
-			runCatching { Updater.check(context, settings.repoUrl, settings.repoToken) }
+			runCatching { Updater.check(context, settings.repoUrl, pushToken) }
 				.getOrNull()
 				?.let { update = it }
 			delay(60_000)
@@ -313,21 +327,21 @@ fun PocketAgentApp() {
 		}
 		val job = scope.launch {
 			val mine = coroutineContext[Job]
-			// Local endpoints need no key; built-in providers do.
-			val isLocal = settings.provider in parseEndpoints(configJson ?: "").map { slug(it.name) }
+			// Local endpoints need no key; built-in providers do. The brain answers
+			// with the endpoint it is using, so this reads the brain, not a copy the
+			// app kept from before the fork provisioned a key.
+			val provider = health?.provider ?: settings.provider
+			val isLocal = provider in parseEndpoints(configJson ?: "").map { slug(it.name) }
 			var streamed = false
 			var sawDone = false
 			var cancelled = false
 			try {
-				if (settings.apiKey.isBlank() && !isLocal) {
+				if (health?.keySet == false && !isLocal) {
 					updateTab(id) { cur -> cur.copy(parts = notice(cur.parts, "Add your API key in Settings first.")) }
 				} else {
 					streamed = true
 					Brain.chatStream(
 						baseUrl = settings.brainUrl,
-						provider = settings.provider,
-						model = settings.model,
-						apiKey = settings.apiKey,
 						message = text,
 						sessionId = id,
 						onFrame = { name, data ->
@@ -469,7 +483,7 @@ fun PocketAgentApp() {
 						GitScreen(
 							baseUrl = settings.brainUrl,
 							repoUrl = settings.repoUrl,
-							repoToken = settings.repoToken,
+							repoToken = pushToken,
 							shell = shellSummary,
 							onRepoChanged = { repoTick += 1 },
 							onOpenSettings = { screen = Screen.Settings },
@@ -507,7 +521,7 @@ fun PocketAgentApp() {
 											"Allow installs from Pocket Agent, then tap Install again."
 										} else {
 											val pending = update ?: return@runCatching "Nothing to install."
-											val apk = Updater.download(context, settings.repoUrl, settings.repoToken, pending)
+											val apk = Updater.download(context, settings.repoUrl, pushToken, pending)
 											Updater.install(context, apk)
 											"Opening the installer..."
 										}

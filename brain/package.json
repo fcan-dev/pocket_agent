@@ -7,6 +7,7 @@
 	"scripts": {
 		"start": "node server.mjs",
 		"test": "node --test --test-concurrency=1",
+		"leakcheck": "node leakcheck.mjs shapes ../app/src/main/assets/brain ../app/src/main/assets/source",
 		"bundle": "esbuild server.mjs --bundle --platform=node --format=esm --target=node24 --banner:js='import { createRequire } from \"node:module\"; const require = createRequire(import.meta.url);' --outfile=../app/src/main/assets/brain/main.mjs"
 	},
 	"dependencies": {

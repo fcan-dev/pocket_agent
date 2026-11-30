@@ -50,6 +50,26 @@ function tools(git, extras = {}) {
 	});
 }
 
+test("the push tool refuses when a provisioned key sits in the working copy", async () => {
+	let pushed = false;
+	const push = tools(
+		{
+			ahead: async () => 2,
+			push: async () => {
+				pushed = true;
+				return { sha: "abc" };
+			},
+		},
+		{ scan: () => ({ leaks: [{ path: "notes.md", names: ["model key"] }], skipped: ["big.bin"] }) },
+	).find((tool) => tool.name === "push");
+	const result = await push.execute();
+	assert.equal(result.isError, true);
+	assert.equal(pushed, false, "nothing went to GitHub");
+	assert.match(textOf(result), /Refusing to push/);
+	assert.match(textOf(result), /notes\.md \(model key\)/);
+	assert.match(textOf(result), /Not checked: big\.bin/);
+});
+
 test("commit with a clean tree does not commit", async () => {
 	let called = false;
 	const commit = tools({

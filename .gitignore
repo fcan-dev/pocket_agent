@@ -29,6 +29,9 @@ app/src/main/assets/brain/main.mjs
 # Generated at runtime / by bundling — never commit
 app/src/main/assets/brain/
 app/src/main/assets/source/
+# The baked GitHub token. Written by tools/bake-bootstrap.sh (or Actions) at build
+# time; committing it would put a repo credential in every clone of this repo.
+app/src/main/assets/secrets/
 brain/*.pid
 brain/session.sqlite*
 brain/sessions.json

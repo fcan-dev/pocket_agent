@@ -5,6 +5,7 @@ import android.os.Process as AndroidProcess
 import java.io.BufferedInputStream
 import java.io.File
 import java.io.InputStream
+import java.security.SecureRandom
 import java.util.zip.ZipInputStream
 
 /**
@@ -17,6 +18,22 @@ object BrainProcess {
 
 	@Volatile
 	private var process: Process? = null
+
+	/**
+	 * Handed to the brain at launch and required on the routes that give a
+	 * credential back. The brain listens on 127.0.0.1, which any app on the phone
+	 * can reach, so the GitHub token is only ever released to the app that started
+	 * this particular brain.
+	 */
+	@Volatile
+	var localToken = ""
+		private set
+
+	private fun newLocalToken(): String {
+		val bytes = ByteArray(24)
+		SecureRandom().nextBytes(bytes)
+		return android.util.Base64.getUrlEncoder().withoutPadding().encodeToString(bytes)
+	}
 
 	private fun nativeDir(context: Context) = File(context.applicationInfo.nativeLibraryDir)
 	private fun nodeBinary(context: Context) = File(nativeDir(context), "libnode.so")
@@ -48,6 +65,21 @@ object BrainProcess {
 		val target = dataDir(context)
 		File(target, "boot.js").delete() // removed in v0.3.0
 		copyAssetTree(context, "brain", target)
+	}
+
+	/**
+	 * The GitHub token this APK was baked with, when the fork set the Actions
+	 * secret. It mirrors the asset rather than being a first-run seed: a rotated
+	 * token arrives with the next APK and lands here, and anything the user set in
+	 * Settings still wins, because that lives in the brain's config.json.
+	 */
+	private fun mirrorBootstrap(context: Context) {
+		val target = File(dataDir(context), "bootstrap.json")
+		val wanted = runCatching {
+			context.assets.open("secrets/bootstrap.json").use { it.readBytes() }
+		}.getOrNull() ?: return // a local build, or a fork that set no secret
+		if (target.exists() && target.readBytes().contentEquals(wanted)) return
+		runCatching { target.outputStream().use { it.write(wanted) } }
 	}
 
 	/** Copies an asset directory recursively. */
@@ -156,6 +188,7 @@ object BrainProcess {
 
 		return try {
 			extractAssets(context)
+			mirrorBootstrap(context)
 			reapPrevious(context)
 			val script = File(dataDir(context), "main.mjs")
 			val pb = ProcessBuilder(binary.absolutePath, script.absolutePath)
@@ -168,6 +201,8 @@ object BrainProcess {
 			pb.environment()["BRAIN_BUILD"] = currentBuild(context)
 			// Android has no bash; use the system shell for the agent's bash tool.
 			pb.environment()["SHELL_PATH"] = "/system/bin/sh"
+			localToken = newLocalToken()
+			pb.environment()["BRAIN_LOCAL_TOKEN"] = localToken
 			val started = pb.start()
 			process = started
 			"started"

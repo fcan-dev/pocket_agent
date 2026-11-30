@@ -2,6 +2,7 @@
 // Pushing main is what starts the GitHub Actions APK build. The phone still
 // installs that APK itself; these tools only get the release published.
 import { obj, opt, str } from "@earendil-works/pi-schema";
+import { refusal } from "./leakcheck.mjs";
 import { defineTool } from "@earendil-works/pi-durable";
 import * as gitDefault from "./git.mjs";
 
@@ -91,7 +92,7 @@ function describeBuild(status, sha) {
  * saved after startup is the one that pushes. `onPushed` lets the Git screen
  * watch a build that chat started.
  */
-export function createShipTools({ dir, credentials, onPushed, git = gitDefault, fetchBuild = fetchBuildStatus }) {
+export function createShipTools({ dir, credentials, onPushed, git = gitDefault, fetchBuild = fetchBuildStatus, scan }) {
 	const creds = () => credentials?.() ?? { token: "", repoUrl: "" };
 
 	const commit = defineTool({
@@ -135,6 +136,10 @@ export function createShipTools({ dir, credentials, onPushed, git = gitDefault, 
 						dirty.length > 0,
 					);
 				}
+				// Chat pushes through this tool, so it gets the same guard the Git
+				// screen does: a provisioned key must not be published.
+				const { leaks, skipped } = scan?.() ?? {};
+				if (leaks?.length) return say(refusal({ leaks, skipped }), true);
 				const hasRemote = await git.hasRemote({ dir });
 				if (!hasRemote && !repoUrl) return say("No remote. Set the repo URL in Settings.", true);
 				if (!token) return say("No GitHub token. Set it in Settings → Repo, then ask again.", true);

@@ -60,8 +60,24 @@ jobs:
           path: ~/.cache/node-android
           key: node-android-${{ hashFiles('tools/prepare-node.sh', 'tools/sofix.py', 'tools/extract-deb.py') }}
 
+      # The phone reads this repo's Actions *variables* at startup with this token,
+      # so a fork needs no copy-paste: POCKET_MODEL_KEY / POCKET_PROVIDER /
+      # POCKET_MODEL (plus POCKET_BASE_URL for a custom endpoint) as repository
+      # variables, POCKET_BOOTSTRAP_TOKEN as a secret, and the build is provisioned.
+      - name: Bake the bootstrap token
+        env:
+          POCKET_BOOTSTRAP_TOKEN: ${{ secrets.POCKET_BOOTSTRAP_TOKEN }}
+          POCKET_REPO: ${{ github.repository }}
+        run: bash tools/bake-bootstrap.sh
+
       - name: Bundle the brain into the APK assets
         run: bash tools/bundle-brain.sh
+
+      # The token belongs in exactly one shipped file, and that one is not scanned
+      # here. Anything else in the APK shaped like a token got in by accident —
+      # usually a developer's own key picked up into the brain bundle.
+      - name: Check the shipped assets for stray keys
+        run: node brain/leakcheck.mjs shapes app/src/main/assets/brain app/src/main/assets/source
 
       - name: Vendor the Node runtime into the APK
         env:

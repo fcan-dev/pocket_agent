@@ -22,6 +22,13 @@ things a pi upgrade breaks:
   result entry that moved, arguments that stopped arriving, a partial that never
   gets committed. Its model answers are spaced ~160 ms apart because pi commits a
   partial answer at most every 100 ms — an instant reply has nothing to stream.
+- `provisioning.test.mjs` boots a brain that was "baked" with a GitHub token, a fake
+  GitHub that serves Actions variables, and a fake model server that records the
+  `Authorization` header it was called with. That header is the feature: the key the
+  model ran on came from the repo, not from the app. It also pins the overrides (a
+  choice made in Settings survives a sync, a rotated key does not), the offline case
+  (the last good key keeps working), and the push guard refusing a working copy that
+  holds the key.
 
 ## Upgrading pi: the database check
 

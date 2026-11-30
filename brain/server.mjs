@@ -11,10 +11,17 @@
 // Everything else:
 //   GET    /health                brain, model and shell repo status
 //   GET    /selftest              shell and file IO check
+//
+// Provisioning: the GitHub token is baked into the build (assets/secrets/
+// bootstrap.json, from the fork's Actions secret), and the model key and model
+// choice are read at startup from the fork's Actions *variables* with it. See
+// secrets.mjs for the order of say.
 //   GET    /providers             { providers: [...] } built-ins plus custom endpoint slugs
 //   GET    /models?provider=…     { models: [...] } catalog ids, or a probe for custom endpoints
 //   POST   /endpoints/probe       { baseUrl } -> { models: [...] } (502 when unreachable)
 //   POST   /config                { provider, model, apiKey, repoUrl, endpoints, systemPrompt, ... }
+//   POST   /secrets/sync          re-read the fork's Actions variables (a key rotated on GitHub)
+//   GET    /auth/github-token     the repo token, to the app only (per-launch token header)
 //   GET    /chat/history          { parts: [...] } the durable transcript as ordered parts
 //   POST   /chat                  { message, provider?, model?, apiKey? } -> { reply }
 //   POST   /chat/stream           { message, ... } -> SSE: part_* / message / tool_* / error / done
@@ -36,7 +43,7 @@ import { fileURLToPath } from "node:url";
 import { resolveTarget } from "./repos.mjs";
 import { ENV_BY_PROVIDER, fetchContextWindow, fetchModels, registerCustomEndpoints, slugify } from "./providers.mjs";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
-import { builtinModels } from "@earendil-works/pi-ai/providers/all";
+import { builtinModels, getBuiltinModelDataGeneratedAt } from "@earendil-works/pi-ai/providers/all";
 import { createRegistry, defineExtension, Harness, LiveDoc, section } from "@earendil-works/pi-durable";
 import { createStreamState, freshStreamPrefix, seedView, sseFrame, viewFrames } from "./stream.mjs";
 import { clipTitle, loadBook, phaseFromLive, saveBook, withRoot } from "./sessions.mjs";
@@ -46,6 +53,16 @@ import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite
 import { CodingTools } from "@earendil-works/pi-durable/tools";
 import * as repo from "./git.mjs";
 import { createShipTools } from "./ship.mjs";
+import {
+	clearOverrides,
+	fetchVariables,
+	noteOverrides,
+	parseBootstrap,
+	planProvisioning,
+	secretValues,
+	VARIABLE_KEYS,
+} from "./secrets.mjs";
+import { refusal, scanTree } from "./leakcheck.mjs";
 
 const ctx = BACKGROUND_CONTEXT;
 
@@ -55,6 +72,13 @@ const DATA_DIR = process.env.BRAIN_DIR ?? dirname(fileURLToPath(import.meta.url)
 const CONFIG_PATH = join(DATA_DIR, "config.json");
 const DB_PATH = join(DATA_DIR, "session.sqlite");
 const PID_PATH = join(DATA_DIR, "brain.pid");
+// The GitHub token this build was baked with, when the fork set the Actions
+// secret. Extracted once by the app; read once here.
+const BOOTSTRAP_PATH = join(DATA_DIR, "bootstrap.json");
+// The brain listens on 127.0.0.1, which every app on the phone can reach, so the
+// routes that hand over a credential ask for the per-launch token the app gave
+// the brain when it started it.
+const LOCAL_TOKEN = process.env.BRAIN_LOCAL_TOKEN ?? "";
 const PORT = Number(process.env.PORT ?? 8787);
 // Identifies the build this brain came from. The app compares it before deciding to
 // attach to an already-running brain, so an app update never talks to an old one.
@@ -110,6 +134,13 @@ applyKey(config.provider, config.apiKey);
 // before custom endpoints register, so the dropdown order stays pi's order.
 const models = builtinModels();
 const BUILTIN_PROVIDER_IDS = models.getProviders().map((provider) => provider.id);
+// pi's model catalog is data shipped inside pi-ai, generated at a date. New
+// models arrive with a pi release, so the app shows how current this build's
+// list is rather than leaving a stale one unexplained.
+const CATALOG_AT = (() => {
+	const at = getBuiltinModelDataGeneratedAt();
+	return typeof at === "number" ? new Date(at).toISOString() : undefined;
+})();
 
 // Custom (local) endpoints: config holds what the user entered; the model lists are
 // probed and kept in memory only, since they are a property of the server, not of us.
@@ -156,7 +187,77 @@ async function probeEndpoint(endpoint) {
 	syncCustomEndpoints();
 }
 
-syncCustomEndpoints();
+/** The credential baked into this build, if the fork's Actions secret existed. */
+function readBootstrap() {
+	try {
+		return parseBootstrap(readFileSync(BOOTSTRAP_PATH, "utf8"));
+	} catch {
+		return {};
+	}
+}
+const bootstrap = readBootstrap();
+
+/** What the last sync did, kept for Settings and /health. Never holds a value. */
+let provisioning = { source: "none", bootstrap: false, at: undefined, variables: [], sources: {}, warnings: [] };
+
+/**
+ * Read the fork's Actions variables and apply them under the precedence in
+ * secrets.mjs: Settings choices, then variables, then the baked bootstrap.
+ *
+ * A phone that boots offline keeps working on the keys it already has: a failed
+ * read is a warning in Settings, not a dead chat.
+ */
+async function provision(reason) {
+	const merged = { ...config };
+	if (!merged.repoUrl && bootstrap.repoUrl) merged.repoUrl = bootstrap.repoUrl;
+	if (!merged.repoToken && bootstrap.githubToken) merged.repoToken = bootstrap.githubToken;
+
+	let variables = {};
+	let failure = null;
+	if (bootstrap.githubToken && merged.repoUrl) {
+		try {
+			variables = await fetchVariables(merged.repoUrl, bootstrap.githubToken);
+		} catch (error) {
+			failure = error instanceof Error ? error.message : String(error);
+		}
+	}
+
+	const plan = planProvisioning({
+		config: merged,
+		variables,
+		builtinProviders: BUILTIN_PROVIDER_IDS,
+		endpointSlug: slugify,
+		isKnownModel: (provider, modelId) => models.getModels(provider).some((model) => model.id === modelId),
+	});
+	config = { ...merged, ...plan.patch };
+	saveConfig(config);
+	applyKey(config.provider, config.apiKey);
+	syncCustomEndpoints();
+	for (const endpoint of config.endpoints ?? []) {
+		if (!customModels.has(slugify(endpoint?.name))) void probeEndpoint(endpoint);
+	}
+
+	provisioning = {
+		source: reason,
+		bootstrap: Boolean(bootstrap.githubToken),
+		at: new Date().toISOString(),
+		variables: VARIABLE_KEYS.filter((key) => variables[key] !== undefined),
+		sources: plan.sources,
+		warnings: [...plan.warnings, ...(failure ? [`GitHub variables not read (${failure}); keeping what the phone already had.`] : [])],
+	};
+	return provisioning;
+}
+
+/** A build from a fork already has that fork as origin. Use it until Settings says otherwise. */
+if (!config.repoUrl && repo.isRepo(WORKSPACE)) {
+	const remote = repo.githubRemote(await repo.originUrl({ dir: WORKSPACE }));
+	if (remote) {
+		config = { ...config, repoUrl: remote };
+		saveConfig(config);
+	}
+}
+
+await provision("startup");
 for (const endpoint of config.endpoints ?? []) void probeEndpoint(endpoint);
 
 // How to behave on a device that cannot build itself, and the shell the product
@@ -188,6 +289,7 @@ let lastPushedSha = "";
 const shipTools = createShipTools({
 	dir: WORKSPACE,
 	credentials: () => ({ token: config.repoToken ?? "", repoUrl: config.repoUrl ?? "" }),
+	scan: () => scanTree(WORKSPACE, secretValues(config, bootstrap)),
 	onPushed: (sha) => {
 		lastPushedSha = sha;
 	},
@@ -476,6 +578,17 @@ function text(res, code, body) {
 	res.end(body);
 }
 
+/**
+ * The push guard: keys this phone was given must not ride into the repo the
+ * agent pushes. Returns the refusal, or null when the working copy is clean.
+ */
+function guardSecrets(dir) {
+	const secrets = secretValues(config, bootstrap);
+	if (secrets.length === 0) return null;
+	const { leaks, skipped } = scanTree(dir, secrets);
+	return leaks.length > 0 ? refusal({ leaks, skipped }) : null;
+}
+
 async function repoSummary(target) {
 	const cloned = repo.isRepo(target.dir);
 	const files = cloned ? await repo.status({ dir: target.dir }) : [];
@@ -512,6 +625,12 @@ const server = createServer(async (req, res) => {
 				repoBranch: summary.branch ?? null,
 				repoUrl: config.repoUrl ?? "",
 				changedFiles: summary.files.length,
+				// Where the model key came from, so the app can say it out loud and a
+				// fork that set nothing is visibly different from a broken sync.
+				keySource: provisioning.sources?.apiKey?.name ?? (config.apiKey ? "settings" : "none"),
+				bootstrap: provisioning.bootstrap,
+				provisioned: provisioning.variables,
+				catalogGeneratedAt: CATALOG_AT,
 			});
 		}
 
@@ -585,10 +704,33 @@ const server = createServer(async (req, res) => {
 			return json(res, 200, {
 				provider: config.provider,
 				model: config.model,
+				// Never the key itself: this port answers to any app on the phone.
+				keySet: Boolean(config.apiKey),
 				systemPrompt: config.systemPrompt ?? "",
 				endpoints: config.endpoints ?? [],
 				promptPreview: promptPreview(),
+				overridden: config.overridden ?? [],
+				provisioning,
+				catalogGeneratedAt: CATALOG_AT,
 			});
+		}
+
+		// Pull the fork's variables again, after a key is rotated on GitHub.
+		if (req.method === "POST" && req.url === "/secrets/sync") {
+			await readBody(req);
+			const report = await provision("sync");
+			await configureSessions();
+			return json(res, 200, { ok: true, ...report });
+		}
+
+		// The app's updater needs the GitHub token to read a private release. It is
+		// the only route that gives the token back, and only to the app that started
+		// this brain with a per-launch token of its own.
+		if (req.method === "GET" && req.url === "/auth/github-token") {
+			if (!LOCAL_TOKEN || req.headers["x-pocket-token"] !== LOCAL_TOKEN) {
+				return json(res, 401, { error: "not the app" });
+			}
+			return json(res, 200, { token: config.repoToken ?? "", repoUrl: config.repoUrl ?? "" });
 		}
 
 		if (req.method === "POST" && req.url === "/config") {
@@ -597,7 +739,14 @@ const server = createServer(async (req, res) => {
 				const canonical = repo.githubRemote(body.repoUrl);
 				if (canonical) body.repoUrl = canonical;
 			}
+			const prior = config;
 			config = { ...config, ...body };
+			// A save in Settings is the user speaking: those keys stop following the
+			// GitHub variables until they clear the override. Chat bodies do not mark
+			// anything, so a turn can never quietly take a key out of GitHub's say.
+			// `overridden` is the user's own list, so it can also be sent back empty.
+			if (body.overridden !== undefined) config.overridden = Array.isArray(body.overridden) ? [...new Set(body.overridden)] : clearOverrides();
+			else config.overridden = noteOverrides(prior, body);
 			saveConfig(config);
 			if (config.repoUrl && repo.isRepo(WORKSPACE)) {
 				await repo.setOrigin({ dir: WORKSPACE, url: config.repoUrl });
@@ -748,6 +897,8 @@ const server = createServer(async (req, res) => {
 			}
 
 			if (action === "push") {
+				const guard = guardSecrets(target.dir);
+				if (guard) return json(res, 409, { error: guard });
 				const remoteUrl = config.repoUrl;
 				const hasOrigin = await repo.hasRemote({ dir: target.dir });
 				if (!hasOrigin && !remoteUrl) {
@@ -764,16 +915,6 @@ const server = createServer(async (req, res) => {
 		json(res, 500, { error: error instanceof Error ? error.message : String(error) });
 	}
 });
-
-// A build from a fork already has that fork as origin. Use it until the user
-// picks a different URL in Settings.
-if (!config.repoUrl && repo.isRepo(WORKSPACE)) {
-	const remote = repo.githubRemote(await repo.originUrl({ dir: WORKSPACE }));
-	if (remote) {
-		config = { ...config, repoUrl: remote };
-		saveConfig(config);
-	}
-}
 
 server.listen(PORT, "127.0.0.1", () => {
 	// The app reads this to reap a brain left over from a previous launch.
