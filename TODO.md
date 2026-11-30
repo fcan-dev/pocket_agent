@@ -61,13 +61,18 @@ variables are readable, which is why the split is that way round.
   arrives, an unreachable GitHub keeps the last good one, the push guard fires),
   `brain/test/leakcheck.test.mjs`, `app/src/test/.../ProvisioningModelTest.kt`
 
-## C. Not verified yet
+## C. Verified here, and what still needs a phone
 
-- [ ] `./gradlew test` — the Kotlin unit tests (including the new `ProvisioningModelTest`)
-      have never run on this machine: Gradle has to download its distribution first
-- [ ] `./gradlew assembleDebug` — the new Kotlin is written but not compiled here
-- [ ] `npm run bundle` again after the Phase B brain changes, and commit the assets check
-      (`npm run leakcheck` is clean today)
+- [x] `./gradlew testDebugUnitTest` — 75 Kotlin unit tests green, including the new
+      `ProvisioningModelTest` (it caught the wire shape of `sources`: the brain names a
+      variable with an object, not a string)
+- [x] `./gradlew assembleDebug` — builds; the 48 MB APK carries the 7.2 MB pi-1.7.0
+      brain bundle
+- [x] bake → ship check, by hand: `POCKET_BOOTSTRAP_TOKEN=… bash tools/bake-bootstrap.sh`
+      puts `assets/secrets/bootstrap.json` in the APK, `git check-ignore` says the path
+      is ignored, and `npm run leakcheck` still passes because the baked file is the one
+      file the scan does not look at
+- [x] brain suite: 110 tests
 - [ ] on device: `/health` reports `keySource: POCKET_MODEL_KEY`; chat works with no key
       typed; rotate the variable, tap Sync, chat again
 - [ ] on device: write a provisioned key into a workspace file, push from the Git screen,

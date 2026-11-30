@@ -358,9 +358,10 @@ private fun EndpointTab(
 		if (prov.overridden.isNotEmpty()) {
 			TextButton(
 				onClick = {
-					onBusyChange(true)
+					syncing = true
 					scope.launch {
 						runCatching { Brain.saveConfig(baseUrl, JSONObject().put("overridden", JSONArray())) }
+						syncing = false
 						onConfigChanged()
 						syncNote = "GitHub's values are in charge again"
 					}

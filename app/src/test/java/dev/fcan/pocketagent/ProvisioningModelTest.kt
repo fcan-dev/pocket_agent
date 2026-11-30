@@ -35,7 +35,8 @@ class ProvisioningModelTest {
 	@Test
 	fun `a provisioned config says where each value came from`() {
 		val p = parseProvisioning(provisioned)
-		assertEquals("POCKET_MODEL_KEY", p.source)
+		// what asked for the read, not where the key came from
+		assertEquals("startup", p.source)
 		assertTrue(p.bootstrap)
 		assertEquals(listOf("POCKET_MODEL_KEY", "POCKET_PROVIDER"), p.variables)
 		assertEquals(mapOf("apiKey" to "POCKET_MODEL_KEY", "provider" to "POCKET_PROVIDER"), p.sources)

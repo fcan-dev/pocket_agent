@@ -6,6 +6,7 @@ import java.io.BufferedInputStream
 import java.io.File
 import java.io.InputStream
 import java.security.SecureRandom
+import java.util.Base64
 import java.util.zip.ZipInputStream
 
 /**
@@ -32,7 +33,8 @@ object BrainProcess {
 	private fun newLocalToken(): String {
 		val bytes = ByteArray(24)
 		SecureRandom().nextBytes(bytes)
-		return android.util.Base64.getUrlEncoder().withoutPadding().encodeToString(bytes)
+		// A url-safe alphabet, because it travels in a header the brain compares.
+		return Base64.getUrlEncoder().withoutPadding().encodeToString(bytes)
 	}
 
 	private fun nativeDir(context: Context) = File(context.applicationInfo.nativeLibraryDir)

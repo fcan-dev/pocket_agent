@@ -11,6 +11,7 @@ import org.json.JSONObject
  * reached.
  */
 data class Provisioning(
+	/** what asked for the read: "startup" or a tap on Sync */
 	val source: String = "none",
 	val bootstrap: Boolean = false,
 	val variables: List<String> = emptyList(),
