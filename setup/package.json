@@ -1,0 +1,19 @@
+{
+	"name": "pocket-agent-setup",
+	"version": "0.1.0",
+	"private": false,
+	"type": "module",
+	"description": "Set up your own private Pocket Agent fork: clone, fork, keys, build, install.",
+	"bin": {
+		"pocket-agent-setup": "src/cli.mjs"
+	},
+	"engines": {
+		"node": ">=20"
+	},
+	"files": [
+		"src"
+	],
+	"scripts": {
+		"test": "node --test --test-concurrency=1"
+	}
+}
