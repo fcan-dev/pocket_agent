@@ -1,0 +1,61 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { ensureVariables } from "../src/steps.mjs";
+import { installFakeGh } from "../testing/fake-gh.mjs";
+import { makeCtx } from "../testing/ctx.mjs";
+
+const fork = { owner: "me", name: "r", url: "https://github.com/me/r" };
+const POST = "api -X POST repos/me/r/actions/variables";
+const LIST = "api repos/me/r/actions/variables";
+
+function happy(t, names) {
+	return installFakeGh(t, {
+		[POST]: { code: 0 },
+		[LIST]: { stdout: names.map((n) => `${n}\t2026-12-01T00:00:00Z`).join("\n") + "\n" },
+	});
+}
+
+const answers = { provider: "openrouter", model: "openrouter/openai/gpt-5-mini", key: "sk-or-1" };
+
+test("writes provider, model and key, and reads the names back", async (t) => {
+	const fake = happy(t, ["POCKET_MODEL", "POCKET_MODEL_KEY", "POCKET_PROVIDER"]);
+	const names = await ensureVariables(makeCtx({ env: fake.env, answers }), fork);
+	assert.deepEqual(names.sort(), ["POCKET_MODEL", "POCKET_MODEL_KEY", "POCKET_PROVIDER"]);
+
+	const posts = fake.calls().filter((c) => c.argv.join(" ").startsWith(POST));
+	assert.equal(posts.length, 3);
+	const written = posts.map((c) => JSON.parse(c.stdin));
+	assert.deepEqual(
+		Object.fromEntries(written.map((w) => [w.name, w.value])),
+		{ POCKET_MODEL: "openrouter/openai/gpt-5-mini", POCKET_MODEL_KEY: "sk-or-1", POCKET_PROVIDER: "openrouter" },
+	);
+});
+
+test("values travel on stdin, never in argv", async (t) => {
+	const fake = happy(t, ["POCKET_MODEL", "POCKET_MODEL_KEY", "POCKET_PROVIDER"]);
+	await ensureVariables(makeCtx({ env: fake.env, answers }), fork);
+	assert.ok(fake.calls().every((c) => !c.argv.join(" ").includes("sk-or-1")));
+});
+
+test("a custom endpoint adds POCKET_BASE_URL", async (t) => {
+	const fake = happy(t, ["POCKET_BASE_URL", "POCKET_MODEL", "POCKET_MODEL_KEY", "POCKET_PROVIDER"]);
+	const names = await ensureVariables(
+		makeCtx({ env: fake.env, answers: { ...answers, baseUrl: "http://192.168.1.9:8080" } }),
+		fork,
+	);
+	assert.ok(names.includes("POCKET_BASE_URL"));
+});
+
+test("--skip-model writes nothing and says what will be missing", async (t) => {
+	const fake = installFakeGh(t, {});
+	const said = [];
+	const ctx = makeCtx({ env: fake.env, skipModel: true, log: { step() {}, ok() {}, fail() {}, warn: (s) => said.push(s) } });
+	assert.deepEqual(await ensureVariables(ctx, fork), []);
+	assert.equal(fake.calls().length, 0);
+	assert.match(said.join(" "), /model/i);
+});
+
+test("a variable that does not land is named", async (t) => {
+	const fake = happy(t, ["POCKET_MODEL", "POCKET_PROVIDER"]);
+	await assert.rejects(ensureVariables(makeCtx({ env: fake.env, answers }), fork), /POCKET_MODEL_KEY/);
+});

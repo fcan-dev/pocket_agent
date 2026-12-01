@@ -1,0 +1,44 @@
+name: Setup CLI
+
+# The setup tool has to be reachable before anyone has the repo, so it ships on
+# npm and is published from here: one source of truth, and the tests run before
+# anything reaches a registry.
+on:
+  push:
+    tags: ['setup-v*']
+
+permissions:
+  contents: read
+  # npm provenance signs an attestation with the workflow's OIDC identity.
+  id-token: write
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          registry-url: 'https://registry.npmjs.org'
+
+      - name: Test
+        working-directory: setup
+        run: npm test
+
+      - name: The tag and package.json have to agree
+        working-directory: setup
+        run: |
+          VERSION="$(node -p "require('./package.json').version")"
+          if [ "setup-v$VERSION" != "${GITHUB_REF_NAME}" ]; then
+            echo "::error::tag ${GITHUB_REF_NAME} does not match setup/package.json ${VERSION}"
+            exit 1
+          fi
+          echo "publishing $VERSION"
+
+      - name: Publish
+        working-directory: setup
+        run: npm publish --access public --provenance
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
