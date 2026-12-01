@@ -18,7 +18,6 @@ export function patUrl(owner, repo) {
 		description: "Pocket Agent setup — read this repo, its variables and its releases",
 		target_name: owner,
 		expires_in: "90",
-		repositories: repo,
 		contents: "write",
 		variables: "read",
 		metadata: "read",
@@ -80,8 +79,11 @@ export async function ensureBootstrapToken(ctx, fork) {
 	const url = patUrl(fork.owner, fork.name);
 	const opened = ctx.isTTY && !ctx.noBrowser ? openUrl(url) : false;
 	ctx.log.warn(opened ? `opened ${url}` : `open ${url}`);
-	ctx.log.warn(`Set Repository access → Only select repositories → ${fork.name}`);
-	ctx.log.warn("Set Repository permissions → Contents: Read and write, Variables: Read");
+	// The form defaults to "All repositories" and no URL parameter changes that
+	// (tried). This token ends up inside an APK, so the narrow choice is the one
+	// that matters most.
+	ctx.log.warn(`Repository access: click "Only select repositories" and tick ${fork.name} (the default is ALL)`);
+	ctx.log.warn("Repository permissions: Contents → Read and write, Variables → Read");
 
 	let token = (ctx.env?.POCKET_GITHUB_PAT ?? "").trim();
 	let attempts = 0;

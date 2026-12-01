@@ -33,9 +33,9 @@ test("the URL asks for exactly the three permissions the phone needs", () => {
 	assert.equal(u.searchParams.get("variables"), "read");
 	assert.equal(u.searchParams.get("metadata"), "read");
 	assert.equal(u.searchParams.get("expires_in"), "90");
-	// Undocumented, and therefore best-effort: GitHub's documented parameters
-	// cannot limit a token to one repository, and this is the field that would.
-	assert.equal(u.searchParams.get("repositories"), "r");
+	// Tried and ignored by GitHub (verified): the form defaults to "All
+	// repositories" and no parameter changes it, so the token must not pretend.
+	assert.equal(u.searchParams.has("repositories"), false);
 });
 
 test("a token without variables:read stops before anything is written", async (t) => {
