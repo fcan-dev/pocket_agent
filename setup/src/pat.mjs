@@ -18,6 +18,7 @@ export function patUrl(owner, repo) {
 		description: "Pocket Agent setup — read this repo, its variables and its releases",
 		target_name: owner,
 		expires_in: "90",
+		repositories: repo,
 		contents: "write",
 		variables: "read",
 		metadata: "read",
