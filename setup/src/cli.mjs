@@ -9,7 +9,9 @@ import { ensureKeystore } from "./keystore.mjs";
 import { ensureBootstrapToken } from "./pat.mjs";
 import { releaseUrl, renderHandoff } from "./handoff.mjs";
 
-export const UPSTREAM_REPO = "earendil-works/pocket_agent";
+// The repo a person is given access to and forks. It has to be a repo they do
+// not own: forking into the same account as the upstream is refused by GitHub.
+export const UPSTREAM_REPO = "fcan-dev/pocket_agent";
 
 const HELP = `pocket-agent-setup — your own private Pocket Agent, built by CI
 
@@ -25,7 +27,7 @@ Options
   --dir <path>     where the clone goes (default ./pocket-agent)
   --check          say what would happen; write nothing
   --skip-model     do not ask for provider/model/key; the phone will say it is missing
-  --repo <owner/n> the upstream repo (default earendil-works/pocket_agent)
+  --repo <owner/n> the upstream repo (default fcan-dev/pocket_agent)
   --yes            never prompt; values come from the environment
   -h, --help       this text
 
