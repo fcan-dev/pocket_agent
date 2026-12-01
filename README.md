@@ -22,9 +22,35 @@ private GitHub repo (this repo)
                      commit & push ──▶ GitHub Actions builds APK ──▶ install update
 ```
 
-## Start from a fork
+## Start
 
-The repo is private. Forking needs access, and the fork stays private. Your own signing key and token stay on your fork; nothing here is copied across. Do the GitHub steps before the first install. Development moves onto the phone only after that APK is installed and the token is saved.
+The repo is private, so setup needs one thing no tool can give you: **access to it** — ask the owner to add you as a collaborator. Everything after that is one command on a computer, then a QR code.
+
+```bash
+npx pocket-agent-setup
+```
+
+It needs Node 20+, `git`, `openssl` and the [GitHub CLI](https://cli.github.com) logged in (`gh auth login`). It then:
+
+1. clones the repo into `./pocket-agent` (`--dir` to put it elsewhere),
+2. forks it privately into your account and points `origin` at the fork,
+3. turns the fork's Actions on,
+4. creates the signing key and stores it as four Actions secrets,
+5. asks for a fine-grained GitHub token — it opens the page with Contents: read/write and Variables: read already filled in — then proves the token can read the fork's variables before using it,
+6. asks for the model provider, model and key, and writes them as repository variables,
+7. starts the build, waits for it, and prints a QR code.
+
+Scan it on the phone (already signed in to GitHub in the browser), install, open. The repo, the model and the key are already inside. Nothing is typed on the phone; you only choose *which* model, in Settings, if you want a different one.
+
+`--check` says what it would do and writes nothing. `--skip-model` leaves the model settings for later — the app then says so on its first screen instead of failing quietly. Running it again continues from wherever the last attempt stopped, and it will not replace an existing signing key: re-signing would orphan every install, and uninstalling those wipes their data.
+
+From here the clone, the pushes, and the updates are on the phone. Chat edits the fork, the Git screen is where you review and push, and Settings → Brain offers the next APK. See [Editing its own source](#editing-its-own-source).
+
+The app checks the three facts setup leaves behind — a baked token, readable variables, a key in use — and says which one is missing above Chat instead of looking like an app that simply will not answer.
+
+### By hand
+
+Everything above, done by clicking. Use it if the tool cannot run on your machine, or to repair a fork by hand. Your own signing key and token stay on your fork; nothing here is copied across, and the GitHub steps come before the first install.
 
 1. **Fork** the repo into your GitHub account.
 
@@ -33,19 +59,12 @@ The repo is private. Forking needs access, and the fork stays private. Your own 
 3. **Create a signing key and store it on the fork.** Android treats a new APK as an update only when it is signed with the same certificate. The key is a GitHub Actions secret, not the token you paste into the app. On your machine:
 
    ```bash
-   keytool -genkeypair -v \
-     -keystore pocket.jks \
-     -alias pocket \
-     -keyalg RSA -keysize 2048 -validity 10000 \
-     -storepass 'a-password' -keypass 'a-password' \
-     -dname 'CN=Pocket Agent'
-
-   # macOS — copies the secret value to the clipboard
-   base64 -i pocket.jks | tr -d '\n' | pbcopy
-   # Linux
-   # base64 -w 0 pocket.jks
-
-   rm pocket.jks
+   openssl req -x509 -newkey rsa:2048 -nodes \
+     -keyout key.pem -out cert.pem -days 10000 -subj '/CN=Pocket Agent'
+   openssl pkcs12 -export -inkey key.pem -in cert.pem \
+     -name pocket -out pocket.p12 -passout 'pass:a-password'
+   base64 -i pocket.p12 | tr -d '\n' | pbcopy   # Linux: base64 -w 0 pocket.p12
+   rm key.pem cert.pem pocket.p12
    ```
 
    On the fork, open **Settings → Secrets and variables → Actions** and add:
@@ -59,13 +78,11 @@ The repo is private. Forking needs access, and the fork stays private. Your own 
 
    Keep the keystore only in those secrets. The first APK you install has to be one built after they exist. An earlier build is signed with a throwaway debug key, and Android will not replace it; uninstalling that copy deletes the app's data.
 
-4. **Push any commit to `main` on the fork.** That runs the workflow and publishes `pocket-agent.apk` on the rolling `latest` release. Download it while logged in (the repo is private) and install it. Android asks once for permission to install unknown apps.
-
-5. **Give the fork its credentials**, in the same place (**Settings → Secrets and variables → Actions**):
+4. **Give the fork its credentials**, in the same place (**Settings → Secrets and variables → Actions**):
 
    | Secret | Value |
    |---|---|
-   | `POCKET_BOOTSTRAP_TOKEN` | a fine-grained personal access token for the fork: Contents read/write, no delete, no org access, an expiry date |
+   | `POCKET_BOOTSTRAP_TOKEN` | a fine-grained personal access token for the fork: Contents read/write, Variables read, no delete, no org access, an expiry date |
 
    | Variable | Value |
    |---|---|
@@ -74,9 +91,7 @@ The repo is private. Forking needs access, and the fork stays private. Your own 
    | `POCKET_MODEL` | a model id, e.g. `openrouter/openai/gpt-5-mini` |
    | `POCKET_BASE_URL` | only for a custom OpenAI-compatible server; the brain registers it as an endpoint |
 
-6. **Push any commit to `main` again**, so a build that carries those settings is published, and install that APK. Open it: the repo, the model and the key are already there. From the phone you only choose *which* model, if you want something other than `POCKET_MODEL`.
-
-From here the clone, the pushes, and the updates are on the phone. Chat edits the fork, the Git screen is where you review and push, and Settings → Brain offers the next APK. See [Editing its own source](#editing-its-own-source).
+5. **Push any commit to `main` on the fork.** That runs the workflow and publishes `pocket-agent.apk` on the rolling `latest` release — one build, with the key and the settings already in it. Download it while logged in (the repo is private) and install it. Android asks once for permission to install unknown apps.
 
 ## Where the keys live
 
