@@ -121,8 +121,10 @@ jobs:
       # The phone still polls the `latest` tag, and still reads "Automated build N"
       # to decide whether the APK is newer. The vX.Y.Z tag is the named release
       # and is created once for that version.
+      # A build the setup tool started by hand is as real as a pushed one: both
+      # are on main, and the phone installs from the release the build publishes.
       - name: Publish release
-        if: github.ref == 'refs/heads/main' && github.event_name == 'push'
+        if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           VERSION_NAME: ${{ steps.version.outputs.name }}
