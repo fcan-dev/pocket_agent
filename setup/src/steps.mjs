@@ -11,7 +11,7 @@ import { resolve } from "node:path";
 import { spawnSync } from "node:child_process";
 import { SetupError } from "./errors.mjs";
 import { gh, ghJson } from "./gh.mjs";
-import { askLine } from "./prompt.mjs";
+import { askLine, readSecret } from "./prompt.mjs";
 
 /** git, in the clone. Errors carry its own words; they are usually the good ones. */
 export function git(ctx, args, { cwd, allowFailure = false } = {}) {
@@ -119,4 +119,52 @@ export async function ensureActions(ctx, fork) {
 	gh(ctx, ["api", "-X", "PUT", `repos/${slug}/actions/permissions`, "-F", "enabled=true"]);
 	gh(ctx, ["workflow", "enable", "android.yml", "--repo", slug]);
 	ctx.log.ok("Actions and the Android workflow are on");
+}
+
+const DEFAULT_PROVIDER = "openrouter";
+const DEFAULT_MODEL = "openrouter/openai/gpt-5-mini";
+
+/**
+ * Step 5: the model, as repository variables.
+ *
+ * Variables, not secrets, because the phone has to read them back at startup and
+ * a secret is write-only through the API. The key is safe there because nothing
+ * can read this repo's variables without the baked token, and the push guard
+ * refuses to commit it anywhere.
+ */
+export async function ensureVariables(ctx, fork) {
+	if (ctx.skipModel) {
+		ctx.log.warn("model settings left out — the phone will say they are missing, and Settings can add them");
+		return [];
+	}
+	const slug = `${fork.owner}/${fork.name}`;
+	const answers = ctx.answers ?? {};
+
+	const provider = answers.provider ?? (await askLine("Model provider?", ctx, DEFAULT_PROVIDER));
+	const model = answers.model ?? (await askLine("Model id?", ctx, DEFAULT_MODEL));
+	let key = answers.key;
+	if (!key) key = (ctx.env?.POCKET_MODEL_KEY ?? "").trim();
+	if (!key) key = await readSecret("Model API key: ", ctx);
+
+	const values = { POCKET_PROVIDER: provider, POCKET_MODEL: model, POCKET_MODEL_KEY: key };
+	if (answers.baseUrl) values.POCKET_BASE_URL = answers.baseUrl;
+
+	for (const [name, value] of Object.entries(values)) {
+		gh(ctx, ["api", "-X", "POST", `repos/${slug}/actions/variables`, "--input", "-"], {
+			input: JSON.stringify({ name, value }),
+		});
+	}
+
+	const { stdout } = gh(ctx, ["api", `repos/${slug}/actions/variables`, "--jq", ".variables[].name"]);
+	const present = stdout
+		.split("\n")
+		.map((line) => line.split(/\s+/)[0])
+		.filter(Boolean);
+	const missing = Object.keys(values).filter((name) => !present.includes(name));
+	if (missing.length > 0) {
+		throw new SetupError(`these variables did not land: ${missing.join(", ")}`, `Set them by hand on ${slug}.`);
+	}
+
+	ctx.log.ok(`model settings written (${Object.keys(values).join(", ")})`);
+	return Object.keys(values);
 }
