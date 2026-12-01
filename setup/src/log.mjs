@@ -9,6 +9,7 @@
 export function createLog(out = process.stdout, err = process.stderr) {
 	const line = (stream, text) => stream.write(`${text}\n`);
 	return {
+		say: (text) => line(out, text),
 		step: (text) => line(out, `== ${text}`),
 		ok: (text) => line(out, `\u2714 ${text}`),
 		warn: (text) => line(out, `! ${text}`),

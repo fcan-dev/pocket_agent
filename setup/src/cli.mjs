@@ -4,6 +4,10 @@ import { fileURLToPath } from "node:url";
 import { SetupError } from "./errors.mjs";
 import { createLog } from "./log.mjs";
 import { preflight } from "./preflight.mjs";
+import { ensureActions, ensureClone, ensureFork, ensureVariables, startBuild, waitForBuild } from "./steps.mjs";
+import { ensureKeystore } from "./keystore.mjs";
+import { ensureBootstrapToken } from "./pat.mjs";
+import { releaseUrl, renderHandoff } from "./handoff.mjs";
 
 export const UPSTREAM_REPO = "earendil-works/pocket_agent";
 
@@ -71,11 +75,14 @@ export function parseCliArgs(argv) {
 }
 
 /**
- * The run. Task 9 fills in the steps; until then this is the shell they land in:
- * preflight, help, or the --check preview of what would follow.
+ * The run: preflight, then the steps in the order a person lives them.
+ *
+ * Every step verifies what it did, so the only two outcomes are "you have a
+ * working phone" and a message naming the one thing that stopped it. There is no
+ * third outcome where it printed a lot and something is silently missing.
  */
 export async function run(opts, env = process.env) {
-	const log = createLog();
+	const log = opts.log ?? createLog();
 	if (opts.help) {
 		process.stdout.write(HELP);
 		return 0;
@@ -90,24 +97,40 @@ export async function run(opts, env = process.env) {
 		isTTY: Boolean(process.stdout.isTTY),
 		yes: opts.yes,
 		skipModel: opts.skipModel,
+		answers: opts.answers ?? {},
+		apiBaseUrl: opts.apiBaseUrl,
+		fetchImpl: opts.fetchImpl,
 	};
 
 	try {
 		await preflight(ctx);
+
+		if (opts.check) {
+			for (const line of whatWouldHappen(ctx)) log.step(line);
+			return 0;
+		}
+
+		ctx.dir = await ensureClone(ctx);
+		const fork = await ensureFork(ctx);
+		await ensureActions(ctx, fork);
+		await ensureKeystore(ctx, fork);
+		await ensureBootstrapToken(ctx, fork);
+		const variables = await ensureVariables(ctx, fork);
+		const runId = await startBuild(ctx, fork);
+		await waitForBuild(ctx, fork, runId);
+
+		log.ok(`fork: ${fork.url}`);
+		log.ok(`secrets: SIGNING_* (4)${ctx.pat ? ", POCKET_BOOTSTRAP_TOKEN" : ""}`);
+		if (variables.length > 0) log.ok(`variables: ${variables.join(", ")}`);
+		log.ok(`build: https://github.com/${fork.owner}/${fork.name}/actions/runs/${runId}`);
+		log.say(await renderHandoff(releaseUrl(fork.owner, fork.name)));
+		return 0;
 	} catch (error) {
 		if (!(error instanceof SetupError)) throw error;
 		log.fail(error.message);
 		if (error.hint) log.warn(error.hint);
 		return 1;
 	}
-
-	if (opts.check) {
-		for (const line of whatWouldHappen(ctx)) log.step(line);
-		return 0;
-	}
-
-	log.step(`setting up ${opts.repo}`);
-	return 0;
 }
 
 /** The --check preview: one line per step that a real run would then take. */
