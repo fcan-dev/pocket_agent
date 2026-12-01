@@ -35,3 +35,6 @@ app/src/main/assets/secrets/
 brain/*.pid
 brain/session.sqlite*
 brain/sessions.json
+
+# Isolated worktrees (superpowers); never part of the source bundle.
+.worktrees/
