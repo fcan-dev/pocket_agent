@@ -9,8 +9,6 @@ on:
 
 permissions:
   contents: read
-  # npm provenance signs an attestation with the workflow's OIDC identity.
-  id-token: write
 
 jobs:
   publish:
@@ -37,8 +35,12 @@ jobs:
           fi
           echo "publishing $VERSION"
 
+      # No --provenance: npm only attests packages published from a *public*
+      # source repository, and this one is private (E422). The publish itself is
+      # unchanged; the attestation is what is missing until the spec ships from a
+      # public mirror.
       - name: Publish
         working-directory: setup
-        run: npm publish --access public --provenance
+        run: npm publish --access public
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
