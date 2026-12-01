@@ -5,7 +5,7 @@ import { parseCliArgs } from "../src/cli.mjs";
 test("defaults", () => {
 	const o = parseCliArgs([]);
 	assert.equal(o.dir, "./pocket-agent");
-	assert.equal(o.repo, "fcan-dev/pocket_agent");
+	assert.equal(o.repo, "pockettester/pocket_agent");
 	assert.equal(o.check, false);
 });
 

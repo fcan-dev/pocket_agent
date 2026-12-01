@@ -6,7 +6,7 @@
 	"description": "Set up your own private Pocket Agent fork: clone, fork, keys, build, install.",
 	"repository": {
 		"type": "git",
-		"url": "git+https://github.com/fcan-dev/pocket_agent.git",
+		"url": "git+https://github.com/pockettester/pocket_agent.git",
 		"directory": "setup"
 	},
 	"bin": {
