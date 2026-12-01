@@ -50,6 +50,33 @@ test("a token without variables:read stops before anything is written", async (t
 	assert.equal(fake.calls().filter((c) => c.argv[0] === "secret" && c.argv[1] === "set").length, 0);
 });
 
+test("a token missing variables:read is asked again instead of ending the run", async (t) => {
+	let calls = 0;
+	const api = await fakeApi(t, (req) => {
+		if (req.url.endsWith("/actions/variables")) {
+			calls += 1;
+			return calls === 1 ? { status: 403, body: { message: "no" } } : { status: 200, body: { total_count: 0, variables: [] } };
+		}
+		return { status: 200, body: { permissions: { push: true } } };
+	});
+	const fake = installFakeGh(t, { "secret set": { code: 0 } });
+	const asked = [];
+	const ctx = makeCtx({
+		env: fake.env,
+		isTTY: true,
+		apiBaseUrl: api.baseUrl,
+		// the person pastes a bad token, then a good one
+		readSecret: async () => {
+			asked.push(1);
+			return asked.length === 1 ? "github_pat_bad" : "github_pat_good";
+		},
+	});
+	await ensureBootstrapToken(ctx, fork);
+	assert.equal(asked.length, 2);
+	const set = fake.calls().find((c) => c.argv[0] === "secret" && c.argv[1] === "set");
+	assert.equal(set.stdin, "github_pat_good");
+});
+
 test("verification uses the token, not gh's own credential", async (t) => {
 	const api = await fakeApi(t, both);
 	const fake = installFakeGh(t, { "secret set": { code: 0 } });

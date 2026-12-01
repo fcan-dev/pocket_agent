@@ -62,18 +62,41 @@ export async function verifyPat(token, fork, { baseUrl = API, fetchImpl = global
 	}
 }
 
-/** Step 4: ask for the PAT, prove it, and store it as the baked secret. */
+/**
+ * Step 4: ask for the PAT, prove it, and store it as the baked secret.
+ *
+ * The prefilled page cannot express two things the token needs: that it is
+ * limited to this one repository, and (in practice) the Variables permission.
+ * So the person finishes the form by hand, and a token that fails the check is
+ * asked for again rather than ending a run that has already cloned and forked.
+ */
 export async function ensureBootstrapToken(ctx, fork) {
 	const slug = `${fork.owner}/${fork.name}`;
+	const ask = ctx.readSecret ?? ((question) => readSecret(question, ctx));
+
+	ctx.log.step("the APK needs a fine-grained GitHub token");
+	ctx.log.warn(`open ${patUrl(fork.owner, fork.name)}`);
+	ctx.log.warn(`Repository access: Only select repositories → ${fork.name}, and Repository permissions: Contents: Read and write, Variables: Read.`);
 
 	let token = (ctx.env?.POCKET_GITHUB_PAT ?? "").trim();
-	if (!token) {
-		ctx.log.step("the APK needs a fine-grained GitHub token");
-		ctx.log.warn(`open ${patUrl(fork.owner, fork.name)}`);
-		token = await readSecret("Paste the token: ", ctx);
+	let attempts = 0;
+	for (;;) {
+		if (!token) token = await ask("Paste the token: ", ctx);
+		try {
+			await verifyPat(token, fork, { baseUrl: ctx.apiBaseUrl, fetchImpl: ctx.fetchImpl });
+			break;
+		} catch (error) {
+			attempts += 1;
+			// Nowhere to ask again (a pipe or an env-provided token): fail with the
+			// real reason rather than pretending to retry.
+			if (!(error instanceof SetupError) || !ctx.isTTY || attempts >= 3) throw error;
+			ctx.log.fail(error.message);
+			if (error.hint) ctx.log.warn(error.hint);
+			ctx.log.warn("Nothing has been written. Fix the token in the browser tab, or make a new one.");
+			token = "";
+		}
 	}
 
-	await verifyPat(token, fork, { baseUrl: ctx.apiBaseUrl, fetchImpl: ctx.fetchImpl });
 	gh(ctx, ["secret", "set", "POCKET_BOOTSTRAP_TOKEN", "--repo", slug], { input: token });
 	ctx.log.ok("baked token verified and stored");
 
