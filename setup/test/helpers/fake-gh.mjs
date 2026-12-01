@@ -33,6 +33,24 @@ const key = Object.keys(table)
 	.filter((k) => spoken.startsWith(k))
 	.sort((a, b) => b.length - a.length)[0];
 const r = key ? table[key] : { code: 1, stderr: "unexpected gh call: " + spoken };
+if (r.sh) {
+	// A response that has to leave something behind (a clone, a file) runs here,
+	// in the caller's cwd, with the last argument available as FAKE_LAST_ARG.
+	const { spawnSync } = await import("node:child_process");
+	const done = spawnSync("sh", ["-c", r.sh], {
+		cwd: process.cwd(),
+		env: {
+			...process.env,
+			...Object.fromEntries(argv.slice(0, 10).map((a, i) => ["FAKE_ARG" + i, a])),
+			FAKE_LAST_ARG: argv[argv.length - 1],
+		},
+		encoding: "utf8",
+	});
+	if (done.status !== 0) {
+		process.stderr.write(done.stderr || "fake sh failed");
+		process.exit(done.status ?? 1);
+	}
+}
 if (r.stdout) process.stdout.write(r.stdout);
 if (r.body !== undefined) process.stdout.write(JSON.stringify(r.body));
 if (r.stderr) process.stderr.write(r.stderr);

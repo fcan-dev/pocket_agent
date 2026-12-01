@@ -59,6 +59,9 @@ export function parseCliArgs(argv) {
 
 	return {
 		help: values.help,
+		// Whether --dir was actually given, which `values` cannot tell us: it is
+		// defaulted either way, and the prompt is only skipped for an explicit one.
+		dirExplicit: argv.includes("--dir"),
 		check: values.check,
 		dir: values.dir,
 		skipModel: values["skip-model"],
@@ -81,6 +84,7 @@ export async function run(opts, env = process.env) {
 	const ctx = {
 		repo: opts.repo,
 		dir: opts.dir,
+		dirExplicit: opts.dirExplicit,
 		log,
 		env,
 		isTTY: Boolean(process.stdout.isTTY),
