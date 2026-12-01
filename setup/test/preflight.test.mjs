@@ -4,7 +4,7 @@ import { accessSync, constants } from "node:fs";
 import { delimiter, join } from "node:path";
 import { preflight } from "../src/preflight.mjs";
 import { SetupError } from "../src/errors.mjs";
-import { installFakeGh } from "./helpers/fake-gh.mjs";
+import { installFakeGh } from "../testing/fake-gh.mjs";
 
 const quiet = { step() {}, ok() {}, warn() {}, fail() {} };
 

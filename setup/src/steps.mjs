@@ -10,7 +10,7 @@ import { existsSync, readdirSync } from "node:fs";
 import { resolve } from "node:path";
 import { spawnSync } from "node:child_process";
 import { SetupError } from "./errors.mjs";
-import { gh } from "./gh.mjs";
+import { gh, ghJson } from "./gh.mjs";
 import { askLine } from "./prompt.mjs";
 
 /** git, in the clone. Errors carry its own words; they are usually the good ones. */
@@ -80,4 +80,43 @@ export async function ensureClone(ctx) {
 	git(ctx, ["-C", dir, "remote", "rename", "origin", "upstream"]);
 	ctx.log.ok(`cloned ${ctx.repo}`);
 	return dir;
+}
+
+/**
+ * Step 1: the private fork.
+ *
+ * A fork made through the API keeps the upstream history and stays private, and
+ * `origin` then points at it — so the phone clones what the person owns, while
+ * `upstream` remains the thing they can pull from.
+ */
+export async function ensureFork(ctx) {
+	const dir = ctx.dir;
+	const login = gh(ctx, ["api", "user", "--jq", ".login"]).stdout.trim();
+	if (!login) throw new SetupError("gh did not say who you are", "Run: gh auth login");
+	const name = ctx.repo.split("/")[1];
+	const slug = `${login}/${name}`;
+
+	const existing = gh(ctx, ["api", `repos/${slug}`], { allowFailure: true });
+	if (existing.code !== 0) {
+		ctx.log.step(`forking ${ctx.repo}`);
+		gh(ctx, ["repo", "fork", ctx.repo, "--remote=false"]);
+	}
+
+	const fork = ghJson(ctx, ["api", `repos/${slug}`]);
+	if (!fork?.private) {
+		throw new SetupError(`${slug} is not private`, `Make it private in Settings → General, then run this again.`);
+	}
+
+	git(ctx, ["-C", dir, "remote", "remove", "origin"], { allowFailure: true });
+	git(ctx, ["-C", dir, "remote", "add", "origin", `https://github.com/${slug}`]);
+	ctx.log.ok(`fork: ${slug} (private)`);
+	return { owner: login, name, url: `https://github.com/${slug}` };
+}
+
+/** Step 2: the fork's Actions have to be on before a build can exist. */
+export async function ensureActions(ctx, fork) {
+	const slug = `${fork.owner}/${fork.name}`;
+	gh(ctx, ["api", "-X", "PUT", `repos/${slug}/actions/permissions`, "-F", "enabled=true"]);
+	gh(ctx, ["workflow", "enable", "android.yml", "--repo", slug]);
+	ctx.log.ok("Actions and the Android workflow are on");
 }

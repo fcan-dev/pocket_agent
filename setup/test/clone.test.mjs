@@ -4,8 +4,8 @@ import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { spawnSync } from "node:child_process";
 import { ensureClone } from "../src/steps.mjs";
-import { installFakeGh } from "./helpers/fake-gh.mjs";
-import { makeCtx } from "./helpers/ctx.mjs";
+import { installFakeGh } from "../testing/fake-gh.mjs";
+import { makeCtx } from "../testing/ctx.mjs";
 
 const CLONE_OK = {
 	code: 0,

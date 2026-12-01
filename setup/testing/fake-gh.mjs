@@ -10,7 +10,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 const FAKE = `#!/usr/bin/env node
-import { appendFileSync, existsSync, readFileSync } from "node:fs";
+import { appendFileSync, existsSync, readFileSync, writeFileSync } from "node:fs";
 
 const dir = process.env.FAKE_GH_DIR;
 const argv = process.argv.slice(2);
@@ -32,7 +32,15 @@ const spoken = argv.join(" ");
 const key = Object.keys(table)
 	.filter((k) => spoken.startsWith(k))
 	.sort((a, b) => b.length - a.length)[0];
-const r = key ? table[key] : { code: 1, stderr: "unexpected gh call: " + spoken };
+let chosen = key ? table[key] : { code: 1, stderr: "unexpected gh call: " + spoken };
+let r = chosen;
+if (Array.isArray(chosen)) {
+	const counterPath = dir + "/counters.json";
+	const counters = existsSync(counterPath) ? JSON.parse(readFileSync(counterPath, "utf8")) : {};
+	const seen = counters[key] ?? 0;
+	writeFileSync(counterPath, JSON.stringify({ ...counters, [key]: seen + 1 }));
+	r = chosen[Math.min(seen, chosen.length - 1)];
+}
 if (r.sh) {
 	// A response that has to leave something behind (a clone, a file) runs here,
 	// in the caller's cwd, with the last argument available as FAKE_LAST_ARG.
