@@ -3,6 +3,7 @@ import { parseArgs } from "node:util";
 import { fileURLToPath } from "node:url";
 import { SetupError } from "./errors.mjs";
 import { createLog } from "./log.mjs";
+import { preflight } from "./preflight.mjs";
 
 export const UPSTREAM_REPO = "earendil-works/pocket_agent";
 
@@ -68,7 +69,7 @@ export function parseCliArgs(argv) {
 
 /**
  * The run. Task 9 fills in the steps; until then this is the shell they land in:
- * help, or a clean exit.
+ * preflight, help, or the --check preview of what would follow.
  */
 export async function run(opts, env = process.env) {
 	const log = createLog();
@@ -76,8 +77,44 @@ export async function run(opts, env = process.env) {
 		process.stdout.write(HELP);
 		return 0;
 	}
+
+	const ctx = {
+		repo: opts.repo,
+		dir: opts.dir,
+		log,
+		env,
+		isTTY: Boolean(process.stdout.isTTY),
+		yes: opts.yes,
+		skipModel: opts.skipModel,
+	};
+
+	try {
+		await preflight(ctx);
+	} catch (error) {
+		if (!(error instanceof SetupError)) throw error;
+		log.fail(error.message);
+		if (error.hint) log.warn(error.hint);
+		return 1;
+	}
+
+	if (opts.check) {
+		for (const line of whatWouldHappen(ctx)) log.step(line);
+		return 0;
+	}
+
 	log.step(`setting up ${opts.repo}`);
 	return 0;
+}
+
+/** The --check preview: one line per step that a real run would then take. */
+function whatWouldHappen(ctx) {
+	return [
+		`would clone ${ctx.repo} into ${ctx.dir}`,
+		`would fork ${ctx.repo} privately`,
+		'would write the signing key (4 secrets)',
+		ctx.skipModel ? 'would leave the model settings alone' : 'would write the model settings (3 variables)',
+		'would start the build and wait for it',
+	];
 }
 
 const invoked = process.argv[1] ? fileURLToPath(import.meta.url) === process.argv[1] : false;
