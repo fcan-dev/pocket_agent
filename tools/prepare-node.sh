@@ -24,6 +24,10 @@ DEBS=(
 	"pool/main/libi/libicu/libicu_79.1_aarch64.deb"
 	"pool/main/libs/libsqlite/libsqlite_3.54.1-2_aarch64.deb"
 	"pool/main/z/zlib/zlib_1.4_aarch64.deb"
+	# Node verifies HTTPS against OpenSSL's default paths, which Android does not
+	# have: without this bundle every https request inside the brain fails with
+	# "fetch failed" while the app's own Java HTTP stack still works.
+	"pool/main/c/ca-certificates/ca-certificates_1:2026.11.05-1_all.deb"
 )
 
 mkdir -p "$CACHE/debs" "$CACHE/ext"
@@ -56,6 +60,13 @@ copy "$P/libicu/data/data/com.termux/files/usr/lib/libicuuc.so.79.1"            
 copy "$P/libicu/data/data/com.termux/files/usr/lib/libicudata.so.79.1"                    libicudata.so
 
 chmod 644 "$OUT"/*.so
+
+# The CA store is data, not a shared library: it travels as an asset.
+CA_SRC="$P/ca-certificates/data/data/com.termux/files/usr/etc/tls/cert.pem"
+CA_OUT="$ROOT/app/src/main/assets/node/ca-bundle.crt"
+mkdir -p "$(dirname "$CA_OUT")"
+cp "$CA_SRC" "$CA_OUT"
+echo "== CA bundle -> $CA_OUT ($(wc -c <"$CA_OUT") bytes)"
 echo "== patching ELF string tables"
 python3 "$ROOT/tools/sofix.py" "$OUT"/*.so
 

@@ -67,6 +67,7 @@ object BrainProcess {
 		val target = dataDir(context)
 		File(target, "boot.js").delete() // removed in v0.3.0
 		copyAssetTree(context, "brain", target)
+		copyAssetTree(context, "node", target) // the CA bundle the brain's HTTPS needs
 	}
 
 	/**
@@ -203,6 +204,9 @@ object BrainProcess {
 			pb.environment()["BRAIN_BUILD"] = currentBuild(context)
 			// Android has no bash; use the system shell for the agent's bash tool.
 			pb.environment()["SHELL_PATH"] = "/system/bin/sh"
+			// Android has no OpenSSL cert path; the vendored bundle is the only one.
+			val ca = File(dataDir(context), "ca-bundle.crt")
+			if (ca.exists()) pb.environment()["NODE_EXTRA_CA_CERTS"] = ca.absolutePath
 			localToken = newLocalToken()
 			pb.environment()["BRAIN_LOCAL_TOKEN"] = localToken
 			val started = pb.start()

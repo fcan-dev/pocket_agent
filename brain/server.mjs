@@ -218,7 +218,10 @@ async function provision(reason) {
 		try {
 			variables = await fetchVariables(merged.repoUrl, bootstrap.githubToken);
 		} catch (error) {
-			failure = error instanceof Error ? error.message : String(error);
+			// Node's fetch reports only "fetch failed" and keeps the reason in
+			// `cause`; a wall of those on a phone is undiagnosable without it.
+			const cause = error?.cause?.code ?? error?.cause?.message;
+			failure = error instanceof Error ? (cause ? `${error.message}: ${cause}` : error.message) : String(error);
 		}
 	}
 

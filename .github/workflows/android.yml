@@ -84,6 +84,9 @@ jobs:
           NODE_ANDROID_CACHE: ~/.cache/node-android
         run: bash tools/prepare-node.sh
 
+      - name: The CA bundle has to be there
+        run: test -s app/src/main/assets/node/ca-bundle.crt
+
       # The same key on every build, so installing a new APK updates the app
       # instead of forcing an uninstall (which would wipe the brain's data).
       - name: Prepare signing key
