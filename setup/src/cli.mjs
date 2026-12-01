@@ -29,6 +29,7 @@ Options
   --skip-model     do not ask for provider/model/key; the phone will say it is missing
   --repo <owner/n> the upstream repo (default fcan-dev/pocket_agent)
   --org <name>     fork into that organisation instead of your own account
+  --no-browser     never open a browser; the URL is printed instead
   --yes            never prompt; values come from the environment
   -h, --help       this text
 
@@ -53,6 +54,7 @@ export function parseCliArgs(argv) {
 				repo: { type: "string", default: UPSTREAM_REPO },
 				org: { type: "string", default: "" },
 				yes: { type: "boolean", default: false },
+				"no-browser": { type: "boolean", default: false },
 			},
 		}));
 	} catch (error) {
@@ -74,6 +76,7 @@ export function parseCliArgs(argv) {
 		dir: values.dir,
 		skipModel: values["skip-model"],
 		yes: values.yes,
+		noBrowser: values["no-browser"],
 		repo: values.repo,
 		org: values.org,
 	};
@@ -103,6 +106,7 @@ export async function run(opts, env = process.env) {
 		yes: opts.yes,
 		skipModel: opts.skipModel,
 		org: opts.org,
+		noBrowser: opts.noBrowser,
 		answers: opts.answers ?? {},
 		apiBaseUrl: opts.apiBaseUrl,
 		fetchImpl: opts.fetchImpl,
@@ -148,6 +152,7 @@ function whatWouldHappen(ctx) {
 	return [
 		`would clone ${ctx.repo} into ${ctx.dir}`,
 		`would fork ${ctx.repo} privately${ctx.org ? ` into ${ctx.org}` : ""}`,
+		'would ask for a fine-grained token (one browser page) and prove it can read variables',
 		'would write the signing key (4 secrets)',
 		ctx.skipModel ? 'would leave the model settings alone' : 'would write the model settings (3 variables)',
 		'would start the build and wait for it',

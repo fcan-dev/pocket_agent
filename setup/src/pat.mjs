@@ -10,6 +10,7 @@
 import { SetupError } from "./errors.mjs";
 import { gh } from "./gh.mjs";
 import { readSecret } from "./prompt.mjs";
+import { openUrl } from "./browser.mjs";
 
 export function patUrl(owner, repo) {
 	const params = new URLSearchParams({
@@ -74,9 +75,12 @@ export async function ensureBootstrapToken(ctx, fork) {
 	const slug = `${fork.owner}/${fork.name}`;
 	const ask = ctx.readSecret ?? ((question) => readSecret(question, ctx));
 
-	ctx.log.step("the APK needs a fine-grained GitHub token");
-	ctx.log.warn(`open ${patUrl(fork.owner, fork.name)}`);
-	ctx.log.warn(`Repository access: Only select repositories → ${fork.name}, and Repository permissions: Contents: Read and write, Variables: Read.`);
+	ctx.log.step("the APK needs a fine-grained GitHub token (GitHub cannot make one for you)");
+	const url = patUrl(fork.owner, fork.name);
+	const opened = ctx.isTTY && !ctx.noBrowser ? openUrl(url) : false;
+	ctx.log.warn(opened ? `opened ${url}` : `open ${url}`);
+	ctx.log.warn(`Set Repository access → Only select repositories → ${fork.name}`);
+	ctx.log.warn("Set Repository permissions → Contents: Read and write, Variables: Read");
 
 	let token = (ctx.env?.POCKET_GITHUB_PAT ?? "").trim();
 	let attempts = 0;
