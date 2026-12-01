@@ -42,7 +42,7 @@ It needs Node 20+, `git`, `openssl` and the [GitHub CLI](https://cli.github.com)
 
 Scan it on the phone (already signed in to GitHub in the browser), install, open. The repo, the model and the key are already inside. Nothing is typed on the phone; you only choose *which* model, in Settings, if you want a different one.
 
-`--check` says what it would do and writes nothing. `--skip-model` leaves the model settings for later — the app then says so on its first screen instead of failing quietly. Running it again continues from wherever the last attempt stopped, and it will not replace an existing signing key: re-signing would orphan every install, and uninstalling those wipes their data.
+`--check` says what it would do and writes nothing. `--org <name>` forks into an organisation instead of your own account — the same thing as asking GitHub for the fork yourself, and the only way to build the app on a repo the org owns. `--skip-model` leaves the model settings for later — the app then says so on its first screen instead of failing quietly. Running it again continues from wherever the last attempt stopped, and it will not replace an existing signing key: re-signing would orphan every install, and uninstalling those wipes their data.
 
 From here the clone, the pushes, and the updates are on the phone. Chat edits the fork, the Git screen is where you review and push, and Settings → Brain offers the next APK. See [Editing its own source](#editing-its-own-source).
 

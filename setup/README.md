@@ -16,7 +16,8 @@ signing key, writes the fork's secrets and variables, starts the build and waits
 | `--dir <path>` | where the clone goes (default `./pocket-agent`) |
 | `--check` | say what would happen; write nothing |
 | `--skip-model` | leave the model settings for Settings on the phone |
-| `--repo <owner/name>` | the upstream repo |
+| `--repo <owner/name>` | the upstream repo (default `fcan-dev/pocket_agent`) |
+| `--org <name>` | fork into that organisation instead of your own account |
 | `--yes` | never prompt; values from the environment |
 
 Environment: `POCKET_GITHUB_PAT`, `POCKET_MODEL_KEY`.

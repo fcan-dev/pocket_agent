@@ -94,12 +94,16 @@ export async function ensureFork(ctx) {
 	const login = gh(ctx, ["api", "user", "--jq", ".login"]).stdout.trim();
 	if (!login) throw new SetupError("gh did not say who you are", "Run: gh auth login");
 	const name = ctx.repo.split("/")[1];
-	const slug = `${login}/${name}`;
+	// The fork lands in an org when one is named — a fork and its upstream cannot
+	// share an owner, which is also why the canonical repo cannot be forked by the
+	// person who owns it.
+	const owner = ctx.org || login;
+	const slug = `${owner}/${name}`;
 
 	const existing = gh(ctx, ["api", `repos/${slug}`], { allowFailure: true });
 	if (existing.code !== 0) {
-		ctx.log.step(`forking ${ctx.repo}`);
-		gh(ctx, ["repo", "fork", ctx.repo, "--remote=false"]);
+		ctx.log.step(`forking ${ctx.repo}${ctx.org ? ` into ${ctx.org}` : ""}`);
+		gh(ctx, ["repo", "fork", ctx.repo, ...(ctx.org ? ["--org", ctx.org] : []), "--remote=false"]);
 	}
 
 	const fork = ghJson(ctx, ["api", `repos/${slug}`]);
@@ -110,7 +114,7 @@ export async function ensureFork(ctx) {
 	git(ctx, ["-C", dir, "remote", "remove", "origin"], { allowFailure: true });
 	git(ctx, ["-C", dir, "remote", "add", "origin", `https://github.com/${slug}`]);
 	ctx.log.ok(`fork: ${slug} (private)`);
-	return { owner: login, name, url: `https://github.com/${slug}` };
+	return { owner, name, url: `https://github.com/${slug}` };
 }
 
 /** Step 2: the fork's Actions have to be on before a build can exist. */

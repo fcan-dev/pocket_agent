@@ -11,7 +11,7 @@ import { releaseUrl, renderHandoff } from "./handoff.mjs";
 
 // The repo a person is given access to and forks. It has to be a repo they do
 // not own: forking into the same account as the upstream is refused by GitHub.
-export const UPSTREAM_REPO = "pockettester/pocket_agent";
+export const UPSTREAM_REPO = "fcan-dev/pocket_agent";
 
 const HELP = `pocket-agent-setup — your own private Pocket Agent, built by CI
 
@@ -27,7 +27,8 @@ Options
   --dir <path>     where the clone goes (default ./pocket-agent)
   --check          say what would happen; write nothing
   --skip-model     do not ask for provider/model/key; the phone will say it is missing
-  --repo <owner/n> the upstream repo (default pockettester/pocket_agent)
+  --repo <owner/n> the upstream repo (default fcan-dev/pocket_agent)
+  --org <name>     fork into that organisation instead of your own account
   --yes            never prompt; values come from the environment
   -h, --help       this text
 
@@ -50,6 +51,7 @@ export function parseCliArgs(argv) {
 				dir: { type: "string", default: "./pocket-agent" },
 				"skip-model": { type: "boolean", default: false },
 				repo: { type: "string", default: UPSTREAM_REPO },
+				org: { type: "string", default: "" },
 				yes: { type: "boolean", default: false },
 			},
 		}));
@@ -73,6 +75,7 @@ export function parseCliArgs(argv) {
 		skipModel: values["skip-model"],
 		yes: values.yes,
 		repo: values.repo,
+		org: values.org,
 	};
 }
 
@@ -99,6 +102,7 @@ export async function run(opts, env = process.env) {
 		isTTY: Boolean(process.stdout.isTTY),
 		yes: opts.yes,
 		skipModel: opts.skipModel,
+		org: opts.org,
 		answers: opts.answers ?? {},
 		apiBaseUrl: opts.apiBaseUrl,
 		fetchImpl: opts.fetchImpl,
@@ -143,7 +147,7 @@ export async function run(opts, env = process.env) {
 function whatWouldHappen(ctx) {
 	return [
 		`would clone ${ctx.repo} into ${ctx.dir}`,
-		`would fork ${ctx.repo} privately`,
+		`would fork ${ctx.repo} privately${ctx.org ? ` into ${ctx.org}` : ""}`,
 		'would write the signing key (4 secrets)',
 		ctx.skipModel ? 'would leave the model settings alone' : 'would write the model settings (3 variables)',
 		'would start the build and wait for it',

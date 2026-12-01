@@ -53,6 +53,21 @@ test("a fork that is not private is an error", async (t) => {
 	await assert.rejects(ensureFork(ctx), /private/);
 });
 
+test("--org forks into the org, not into your user", async (t) => {
+	const fake = installFakeGh(t, {
+		...LOGIN,
+		"api repos/pockettester/r": [{ code: 1, stderr: "gh: Not Found (HTTP 404)" }, { body: { private: true, permissions: { push: true, admin: true } } }],
+		"repo fork": { code: 0 },
+	});
+	const ctx = makeCtx({ env: fake.env, org: "pockettester" });
+	cloneDir(ctx);
+	const fork = await ensureFork(ctx);
+	assert.deepEqual(fork, { owner: "pockettester", name: "r", url: "https://github.com/pockettester/r" });
+	assert.ok(fake.calls().some((c) => c.argv.join(" ") === "repo fork o/r --org pockettester --remote=false"));
+	const remotes = spawnSync("git", ["-C", ctx.dir, "remote", "-v"], { encoding: "utf8" }).stdout;
+	assert.match(remotes, /origin\thttps:\/\/github\.com\/pockettester\/r/);
+});
+
 test("enables Actions and the workflow", async (t) => {
 	const fake = installFakeGh(t, {
 		"api -X PUT repos/me/r/actions/permissions": { code: 0 },
