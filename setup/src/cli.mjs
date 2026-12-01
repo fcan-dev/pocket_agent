@@ -113,8 +113,12 @@ export async function run(opts, env = process.env) {
 		ctx.dir = await ensureClone(ctx);
 		const fork = await ensureFork(ctx);
 		await ensureActions(ctx, fork);
-		await ensureKeystore(ctx, fork);
+		// The token is verified before the key exists, so a token missing
+		// `variables: read` fails while nothing has been written. Presenting a
+		// signature the next run would refuse to replace is the wrong first
+		// impression of a signing-key question.
 		await ensureBootstrapToken(ctx, fork);
+		await ensureKeystore(ctx, fork);
 		const variables = await ensureVariables(ctx, fork);
 		const runId = await startBuild(ctx, fork);
 		await waitForBuild(ctx, fork, runId);

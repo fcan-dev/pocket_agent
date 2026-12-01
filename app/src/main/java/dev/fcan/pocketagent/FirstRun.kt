@@ -22,10 +22,12 @@ enum class FirstRunState {
 	NoKey,
 }
 
-fun firstRunState(health: Health?, provisioning: Provisioning): FirstRunState = when {
+fun firstRunState(health: Health?, provisioning: Provisioning, configLoaded: Boolean = true): FirstRunState = when {
 	// The brain is starting, or has crashed. Settings → Brain is where that lives;
 	// a setup banner here would be advice about the wrong problem.
 	health == null -> FirstRunState.None
+	// Before /config has answered, an empty variable list means "not known yet".
+	!configLoaded -> FirstRunState.None
 	!health.bootstrap -> FirstRunState.NoToken
 	provisioning.variables.isEmpty() -> FirstRunState.NoModelSettings
 	!health.keySet -> FirstRunState.NoKey

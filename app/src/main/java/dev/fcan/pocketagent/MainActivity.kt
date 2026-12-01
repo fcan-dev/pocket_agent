@@ -457,7 +457,7 @@ fun PocketAgentApp() {
 						val active = tabs.find { it.id == activeId }
 						val provisioning = parseProvisioning(configJson ?: "")
 						ChatScreen(
-							firstRun = firstRunState(health, provisioning),
+							firstRun = firstRunState(health, provisioning, configLoaded = configJson != null),
 							firstRunWarnings = provisioning.warnings,
 							onOpenSettings = { screen = Screen.Settings },
 							sessions = tabs,

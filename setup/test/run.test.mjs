@@ -83,9 +83,9 @@ test("the whole run calls gh in the order the design fixes", async (t) => {
 		"repo fork o/r --remote=false",
 		"api -X PUT repos/me/r/actions/permissions",
 		"workflow enable android.yml",
+		"secret set POCKET_BOOTSTRAP_TOKEN",
 		"secret list --repo me/r",
 		"secret set SIGNING_KEYSTORE_BASE64",
-		"secret set POCKET_BOOTSTRAP_TOKEN",
 		"api -X POST repos/me/r/actions/variables",
 		"workflow run android.yml",
 		"run list --repo me/r",
@@ -121,4 +121,26 @@ test("no secret reaches stdout", async (t) => {
 	const printed = capture_.chunks.out + capture_.chunks.err;
 	assert.ok(!printed.includes("sk-or-1"));
 	assert.ok(!printed.includes("github_pat_x"));
+});
+
+test("a token that cannot read variables stops before the signing key exists", async (t) => {
+	const server = createServer((req, res) => {
+		res.writeHead(req.url.endsWith("/actions/variables") ? 403 : 200, { "content-type": "application/json" });
+		res.end(JSON.stringify(req.url.endsWith("/actions/variables") ? { message: "nope" } : { permissions: { push: true } }));
+	});
+	await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+	t.after(() => server.close());
+	const baseUrl = `http://127.0.0.1:${server.address().port}`;
+
+	const fake = installFakeGh(t, happyTable());
+	const env = { ...fake.env, POCKET_GITHUB_PAT: "github_pat_x", POCKET_MODEL_KEY: "sk-or-1" };
+	const capture_ = capture();
+	const code = await run(opts({ apiBaseUrl: baseUrl, log: capture_.log }), env);
+
+	assert.equal(code, 1);
+	assert.equal(
+		fake.calls().filter((c) => c.argv[0] === "secret" && c.argv[2]?.startsWith("SIGNING_")).length,
+		0,
+		"a bad token must not leave a signing key behind that the next run refuses to replace",
+	);
 });

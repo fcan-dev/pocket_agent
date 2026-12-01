@@ -70,6 +70,12 @@ class FirstRunTest {
 		)
 
 	@Test
+	fun anUnreadConfigSaysNothing() =
+		// Before /config has answered, "no variables" means "not known yet". Saying
+		// "run setup again" at every launch would be advice about a non-problem.
+		assertEquals(FirstRunState.None, firstRunState(health(), Provisioning(), configLoaded = false))
+
+	@Test
 	fun nothingToSayWhenWorking() =
 		assertEquals("", firstRunMessage(FirstRunState.None))
 }
