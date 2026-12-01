@@ -168,3 +168,51 @@ export async function ensureVariables(ctx, fork) {
 	ctx.log.ok(`model settings written (${Object.keys(values).join(", ")})`);
 	return Object.keys(values);
 }
+
+/**
+ * Dispatch the workflow and find the run it created.
+ *
+ * The run number is what everything after this is keyed on, so a workflow that
+ * was refused (Actions off, no permission) fails here with gh's own words rather
+ * than later as a timeout.
+ */
+export async function startBuild(ctx, fork) {
+	const slug = `${fork.owner}/${fork.name}`;
+	ctx.log.step("starting the build");
+	gh(ctx, ["workflow", "run", "android.yml", "--repo", slug, "--ref", "main"]);
+
+	for (let attempt = 0; attempt < 30; attempt += 1) {
+		const { stdout } = gh(ctx, ["run", "list", "--repo", slug, "--workflow", "android.yml", "--limit", "1", "--json", "databaseId", "--jq", ".[0].databaseId"], {
+			allowFailure: true,
+		});
+		const id = Number(stdout.trim());
+		if (Number.isFinite(id) && id > 0) {
+			ctx.log.ok(`build ${id} queued`);
+			return id;
+		}
+		await new Promise((resolve) => setTimeout(resolve, 2_000));
+	}
+	throw new SetupError("the build did not start", `Open the Actions tab on ${slug} and run Android by hand.`);
+}
+
+/** Wait for the run, and turn a red build into the name of the step that broke. */
+export async function waitForBuild(ctx, fork, runId) {
+	const slug = `${fork.owner}/${fork.name}`;
+	ctx.log.step(`waiting for build ${runId} — about 12 minutes with caches warm`);
+	const watched = gh(ctx, ["run", "watch", String(runId), "--repo", slug, "--exit-status"], { allowFailure: true });
+	if (watched.code === 0) {
+		ctx.log.ok(`build ${runId} is green`);
+		return;
+	}
+	const failed = gh(ctx, ["run", "view", String(runId), "--repo", slug, "--json", "jobs", "--jq", '.jobs[] | select(.conclusion=="failure") | .name'], {
+		allowFailure: true,
+	});
+	const names = failed.stdout
+		.split("\n")
+		.map((line) => line.trim())
+		.filter(Boolean);
+	throw new SetupError(
+		`build ${runId} failed${names.length ? ` in: ${names.join(", ")}` : ""}`,
+		`https://github.com/${slug}/actions/runs/${runId}`,
+	);
+}
