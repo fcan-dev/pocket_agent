@@ -34,6 +34,7 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.fcan.pocketagent.ChatTab
+import dev.fcan.pocketagent.FirstRunState
 import dev.fcan.pocketagent.Part
 
 /**
@@ -58,9 +59,17 @@ fun ChatScreen(
 	onSelect: (String) -> Unit,
 	onNew: () -> Unit,
 	onClose: (String) -> Unit,
+	firstRun: FirstRunState = FirstRunState.None,
+	firstRunWarnings: List<String> = emptyList(),
+	onOpenSettings: () -> Unit = {},
 	modifier: Modifier = Modifier,
 ) {
 	Column(modifier = modifier) {
+		FirstRunBanner(
+			state = firstRun,
+			warnings = firstRunWarnings,
+			onOpenSettings = onOpenSettings,
+		)
 		SessionBar(
 			sessions = sessions,
 			activeId = activeId,
