@@ -1,6 +1,6 @@
 {
 	"name": "pocket-agent-setup",
-	"version": "0.1.7",
+	"version": "0.1.8",
 	"private": false,
 	"type": "module",
 	"description": "Set up your own private Pocket Agent fork: clone, fork, keys, build, install.",

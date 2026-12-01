@@ -55,6 +55,27 @@ test("--skip-model writes nothing and says what will be missing", async (t) => {
 	assert.match(said.join(" "), /model/i);
 });
 
+test("a local endpoint writes the name, its slug, the URL and the model — no key", async (t) => {
+	const fake = happy(t, ["POCKET_BASE_URL", "POCKET_ENDPOINT_NAME", "POCKET_MODEL", "POCKET_PROVIDER"]);
+	const names = await ensureVariables(
+		makeCtx({ env: fake.env, answers: { provider: "local", baseUrl: "http://192.168.1.9:8080/v1", model: "qwen3-coder" } }),
+		fork,
+	);
+	assert.deepEqual(names.sort(), ["POCKET_BASE_URL", "POCKET_ENDPOINT_NAME", "POCKET_MODEL", "POCKET_PROVIDER"]);
+
+	const written = Object.fromEntries(
+		fake.calls()
+			.filter((c) => c.argv.join(" ").startsWith(POST))
+			.map((c) => JSON.parse(c.stdin))
+			.map((v) => [v.name, v.value]),
+	);
+	assert.equal(written.POCKET_PROVIDER, "local");
+	assert.equal(written.POCKET_ENDPOINT_NAME, "Local");
+	assert.equal(written.POCKET_BASE_URL, "http://192.168.1.9:8080/v1");
+	assert.equal(written.POCKET_MODEL, "qwen3-coder");
+	assert.equal("POCKET_MODEL_KEY" in written, false);
+});
+
 test("a variable that does not land is named", async (t) => {
 	const fake = happy(t, ["POCKET_MODEL", "POCKET_PROVIDER"]);
 	await assert.rejects(ensureVariables(makeCtx({ env: fake.env, answers }), fork), /POCKET_MODEL_KEY/);

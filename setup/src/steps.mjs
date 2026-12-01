@@ -12,6 +12,9 @@ import { spawnSync } from "node:child_process";
 import { SetupError } from "./errors.mjs";
 import { gh, ghJson } from "./gh.mjs";
 import { askLine, readSecret } from "./prompt.mjs";
+import { chooseModel, chooseProvider } from "./choose.mjs";
+import { fetchModelIds } from "./models.mjs";
+import { DEFAULT_ENDPOINT_NAME, slugify } from "./providers.mjs";
 
 /** git, in the clone. Errors carry its own words; they are usually the good ones. */
 export function git(ctx, args, { cwd, allowFailure = false } = {}) {
@@ -125,9 +128,6 @@ export async function ensureActions(ctx, fork) {
 	ctx.log.ok("Actions and the Android workflow are on");
 }
 
-const DEFAULT_PROVIDER = "openrouter";
-const DEFAULT_MODEL = "openrouter/openai/gpt-5-mini";
-
 /**
  * Step 5: the model, as repository variables.
  *
@@ -135,6 +135,9 @@ const DEFAULT_MODEL = "openrouter/openai/gpt-5-mini";
  * a secret is write-only through the API. The key is safe there because nothing
  * can read this repo's variables without the baked token, and the push guard
  * refuses to commit it anywhere.
+ *
+ * A local endpoint is the exception in the shape of what it writes: the brain
+ * registers it under a name, and the provider id is that name's slug.
  */
 export async function ensureVariables(ctx, fork) {
 	if (ctx.skipModel) {
@@ -143,15 +146,38 @@ export async function ensureVariables(ctx, fork) {
 	}
 	const slug = `${fork.owner}/${fork.name}`;
 	const answers = ctx.answers ?? {};
+	const ask = ctx.ask ?? ((question, fallback) => askLine(question, ctx, fallback));
 
-	const provider = answers.provider ?? (await askLine("Model provider?", ctx, DEFAULT_PROVIDER));
-	const model = answers.model ?? (await askLine("Model id?", ctx, DEFAULT_MODEL));
+	const spec = await chooseProvider(ctx);
+	const isLocal = spec.id === "local";
+
+	let baseUrl = answers.baseUrl;
+	if (isLocal && !baseUrl) {
+		baseUrl = (await ask("Endpoint base URL, e.g. http://192.168.1.9:8080/v1", "")).trim();
+		if (!baseUrl) throw new SetupError("a local endpoint needs a base URL", "Settings → Endpoint can add one later; or pick a hosted provider.");
+	}
+
 	let key = answers.key;
-	if (!key) key = (ctx.env?.POCKET_MODEL_KEY ?? "").trim();
-	if (!key) key = await readSecret("Model API key: ", ctx);
+	if (!key && spec.needsKey !== false) key = (ctx.env?.POCKET_MODEL_KEY ?? "").trim();
+	if (!key && spec.needsKey !== false) key = await readSecret("Model API key: ", ctx);
 
-	const values = { POCKET_PROVIDER: provider, POCKET_MODEL: model, POCKET_MODEL_KEY: key };
-	if (answers.baseUrl) values.POCKET_BASE_URL = answers.baseUrl;
+	const models = answers.model ? null : await fetchModelIds(spec.id, { key, baseUrl, fetchImpl: ctx.fetchImpl });
+	const model = await chooseModel(ctx, { provider: spec.id, models });
+	const endpointName = answers.endpointName ?? DEFAULT_ENDPOINT_NAME;
+
+	const values = {};
+	if (isLocal) {
+		values.POCKET_ENDPOINT_NAME = endpointName;
+		values.POCKET_PROVIDER = slugify(endpointName);
+		values.POCKET_BASE_URL = baseUrl;
+		values.POCKET_MODEL = model;
+	} else {
+		values.POCKET_PROVIDER = spec.id;
+		values.POCKET_MODEL = model;
+		values.POCKET_MODEL_KEY = key;
+		// A hosted provider can still point at a custom OpenAI-compatible server.
+		if (baseUrl) values.POCKET_BASE_URL = baseUrl;
+	}
 
 	for (const [name, value] of Object.entries(values)) {
 		gh(ctx, ["api", "-X", "POST", `repos/${slug}/actions/variables`, "--input", "-"], {
@@ -173,13 +199,6 @@ export async function ensureVariables(ctx, fork) {
 	return Object.keys(values);
 }
 
-/**
- * Dispatch the workflow and find the run it created.
- *
- * The run number is what everything after this is keyed on, so a workflow that
- * was refused (Actions off, no permission) fails here with gh's own words rather
- * than later as a timeout.
- */
 export async function startBuild(ctx, fork) {
 	const slug = `${fork.owner}/${fork.name}`;
 	ctx.log.step("starting the build");
