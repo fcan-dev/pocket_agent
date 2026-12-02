@@ -4,11 +4,14 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.interaction.DragInteraction
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -25,8 +28,10 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -58,34 +63,70 @@ fun Transcript(
 	val listState = rememberLazyListState(
 		initialFirstVisibleItemIndex = parts.lastIndex.coerceAtLeast(0),
 	)
+	// Following the tail is the reader's decision, not the stream's. It starts on,
+	// and a drag away from the bottom turns it off until the bottom is reached
+	// again — the programmatic scroll below never counts as a drag, so keeping the
+	// tail in view cannot switch following off by itself.
+	var follow by remember { mutableStateOf(true) }
+
+	LaunchedEffect(listState) {
+		listState.interactionSource.interactions.collect { interaction ->
+			if (interaction is DragInteraction.Start && listState.canScrollForward) follow = false
+		}
+	}
+	LaunchedEffect(listState) {
+		snapshotFlow { listState.canScrollForward }.collect { canScrollForward ->
+			if (!canScrollForward) follow = true
+		}
+	}
+
 	// New parts, and a screen that was just opened, land on the latest line.
 	// Coming back from Settings creates this list again, so it opens on the last
-	// message rather than at the first one.
-	LaunchedEffect(parts) {
-		if (parts.isEmpty()) return@LaunchedEffect
+	// message rather than at the first one. Once the reader has scrolled away, it
+	// stays where they left it.
+	LaunchedEffect(parts, follow) {
+		if (!follow || parts.isEmpty()) return@LaunchedEffect
 		listState.scrollToItem(parts.lastIndex)
 		listState.scroll { scrollBy(Float.MAX_VALUE) }
 	}
-	LazyColumn(
-		state = listState,
-		modifier = modifier.fillMaxWidth(),
-		contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
-		verticalArrangement = Arrangement.spacedBy(8.dp),
-	) {
-		itemsIndexed(parts, key = { _, part -> part.id }) { index, part ->
-			// One `agent` label opens the reply; a tool round in the middle of a run
-			// does not repeat it.
-			val showLabel = isAssistant(part) && !isAssistant(parts.getOrNull(index - 1))
-			Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-				if (showLabel) {
-					Text(
-						text = "agent",
-						style = MaterialTheme.typography.labelSmall,
-						color = TextFaint,
-						modifier = Modifier.padding(start = 2.dp),
-					)
+
+	Box(modifier = modifier.fillMaxWidth()) {
+		LazyColumn(
+			state = listState,
+			modifier = Modifier.fillMaxSize(),
+			contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+			verticalArrangement = Arrangement.spacedBy(8.dp),
+		) {
+			itemsIndexed(parts, key = { _, part -> part.id }) { index, part ->
+				// One `agent` label opens the reply; a tool round in the middle of a run
+				// does not repeat it.
+				val showLabel = isAssistant(part) && !isAssistant(parts.getOrNull(index - 1))
+				Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+					if (showLabel) {
+						Text(
+							text = "agent",
+							style = MaterialTheme.typography.labelSmall,
+							color = TextFaint,
+							modifier = Modifier.padding(start = 2.dp),
+						)
+					}
+					PartView(part, tail = streaming && index == parts.lastIndex)
 				}
-				PartView(part, tail = streaming && index == parts.lastIndex)
+			}
+		}
+		if (!follow) {
+			Row(
+				modifier = Modifier
+					.align(Alignment.BottomCenter)
+					.padding(bottom = 10.dp)
+					.clip(ShapeScale.pill)
+					.background(CardSurface)
+					.border(1.dp, Outline, ShapeScale.pill)
+					.clickable { follow = true }
+					.padding(horizontal = 14.dp, vertical = 7.dp),
+				verticalAlignment = Alignment.CenterVertically,
+			) {
+				Text("↓ Latest", style = MaterialTheme.typography.labelLarge, color = Accent)
 			}
 		}
 	}
@@ -123,15 +164,22 @@ private fun YouView(part: YouPart) {
 
 @Composable
 private fun TextView(part: TextPart, tail: Boolean) {
+	// Keyed on the text, so a finished part parses once and only the block still
+	// being written re-parses as it grows.
+	val blocks = remember(part.text, tail) { Markdown.parse(part.text, streaming = tail) }
 	Column(modifier = Modifier.fillMaxWidth()) {
-		SelectionContainer {
-			Text(
-				text = part.text + if (tail) " ▍" else "",
-				style = MaterialTheme.typography.bodyLarge,
-				color = TextPrimary,
-			)
-		}
+		MarkdownView(if (tail) blocks.withCursor() else blocks)
 		if (part.truncated) TruncatedNote()
+	}
+}
+
+/** The streaming cursor, kept inside the last paragraph so it reads as one line. */
+private fun List<MdBlock>.withCursor(): List<MdBlock> {
+	val last = lastOrNull() ?: return listOf(MdBlock.Paragraph(listOf(MdInline.Text("▍"))))
+	return when (last) {
+		is MdBlock.Paragraph -> dropLast(1) + last.copy(inlines = last.inlines + MdInline.Text(" ▍"))
+		is MdBlock.Heading -> dropLast(1) + last.copy(inlines = last.inlines + MdInline.Text(" ▍"))
+		else -> this + MdBlock.Paragraph(listOf(MdInline.Text("▍")))
 	}
 }
 

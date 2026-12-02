@@ -1,6 +1,7 @@
 package dev.fcan.pocketagent
 
 import android.Manifest
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
@@ -42,6 +43,24 @@ import kotlinx.coroutines.withContext
 class MainActivity : ComponentActivity() {
 	private val notifications = registerForActivityResult(ActivityResultContracts.RequestPermission()) { }
 
+	/**
+	 * The download finishes in a service, which cannot open the installer; its
+	 * notification brings us back here with the APK's path.
+	 */
+	override fun onNewIntent(intent: Intent) {
+		super.onNewIntent(intent)
+		setIntent(intent)
+		installFrom(intent)
+	}
+
+	private fun installFrom(intent: Intent?) {
+		val path = intent?.getStringExtra(UpdateService.EXTRA_INSTALL)?.takeIf { it.isNotBlank() } ?: return
+		val apk = java.io.File(path)
+		// Only something this app downloaded, in the directory it downloads to.
+		if (!apk.isFile || !apk.canonicalPath.startsWith(cacheDir.canonicalPath + java.io.File.separator)) return
+		runCatching { Updater.install(this, apk) }
+	}
+
 	override fun onCreate(savedInstanceState: Bundle?) {
 		super.onCreate(savedInstanceState)
 		// The service owns the brain, so a reply keeps going after this activity
@@ -52,6 +71,7 @@ class MainActivity : ComponentActivity() {
 		) {
 			notifications.launch(Manifest.permission.POST_NOTIFICATIONS)
 		}
+		installFrom(intent)
 		setContent {
 			PocketAgentTheme {
 				PocketAgentApp()
@@ -90,10 +110,14 @@ fun PocketAgentApp() {
 	var logTail by remember { mutableStateOf("") }
 	var restartKey by remember { mutableStateOf(0) }
 
-	// Self-update.
+	// Self-update. The download lives in a service; this is its progress as the
+	// screen sees it, so leaving Settings and coming back does not lose the bar.
 	var update by remember { mutableStateOf<Update?>(null) }
-	var updateBusy by remember { mutableStateOf(false) }
+	var updateProgress by remember { mutableStateOf<UpdateDownload.State?>(null) }
 	var updateNote by remember { mutableStateOf("") }
+	LaunchedEffect(Unit) {
+		UpdateDownload.state.collect { updateProgress = it }
+	}
 
 	// The working copy, polled while the Git tab is looking.
 	var shellSummary by remember { mutableStateOf<RepoSummary?>(null) }
@@ -504,7 +528,7 @@ fun PocketAgentApp() {
 							startNote = startNote,
 							logTail = logTail,
 							update = update,
-							updateBusy = updateBusy,
+							updateProgress = updateProgress,
 							updateNote = updateNote,
 							onSaveSettings = { updated ->
 								store.save(updated)
@@ -516,21 +540,24 @@ fun PocketAgentApp() {
 								restartKey += 1
 							},
 							onInstall = {
-								updateBusy = true
 								updateNote = ""
-								scope.launch {
-									updateNote = runCatching {
-										if (!Updater.canInstall(context)) {
-											Updater.openInstallSettings(context)
-											"Allow installs from Pocket Agent, then tap Install again."
-										} else {
-											val pending = update ?: return@runCatching "Nothing to install."
-											val apk = Updater.download(context, settings.repoUrl, pushToken, pending)
-											Updater.install(context, apk)
-											"Opening the installer..."
-										}
-									}.getOrElse { it.message ?: "Update failed" }
-									updateBusy = false
+								val pending = update
+								when {
+									pending == null -> updateNote = "Nothing to install."
+									!Updater.canInstall(context) -> {
+										Updater.openInstallSettings(context)
+										updateNote = "Allow installs from Pocket Agent, then tap Install again."
+									}
+									// A finished download, or one from before the app was closed:
+									// the bytes are already on disk, so go straight to the installer.
+									updateProgress?.done == true || Updater.downloaded(context, pending) != null -> {
+										runCatching { Updater.install(context, Updater.apkFile(context, pending.versionCode)) }
+											.onFailure { updateNote = it.message ?: "Could not open the installer" }
+									}
+									else -> {
+										UpdateService.start(context, settings.repoUrl, pushToken, pending)
+										updateNote = "Downloading in the background. You can leave this screen."
+									}
 								}
 							},
 							modifier = Modifier.fillMaxSize().background(Background),

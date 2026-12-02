@@ -144,7 +144,7 @@ brain's own `config.json` on the device.
 - [x] **The real pi-durable brain runs inside the APK** (bundled to one 6.8 MB file; SQLite storage persists across app updates and restarts)
 - [x] **A real model round-trip on-device** (verified with the user's API key)
 - [x] **The agent has coding tools** (`read`/`write`/`edit`/`bash`) working against a git clone of this repo, on the phone
-- [x] **Review → commit → push from the app** (isomorphic-git, so no git binary is needed on Android)
+- [x] **Review → commit → push from the app** (isomorphic-git for the buttons, and a real git in the agent's shell)
 - [x] **In-app updates** — CI publishes a rolling `latest` release and the app installs it itself
 - [x] Provider dropdown instead of a free-text field (list served by the brain's `GET /providers`)
 - [x] **Streaming chat** — the reply fills in as the model speaks (`POST /chat/stream`, deltas read off
@@ -210,9 +210,12 @@ is just editing files there. The loop:
 2. Open the **Git** screen to see the diff. Nothing is committed without you.
 3. **Commit**, then **Push** (unpushed commits stay visible until they're pushed). GitHub Actions builds a new APK; install it as an update.
 
-Git runs in-process via isomorphic-git (`brain/git.mjs`), so Android needs no git binary. The
-`bash` tool uses `/system/bin/sh`, since Android ships no bash. `GET /selftest` verifies the
-execution environment (shell + file I/O) on any device.
+The Git screen and the commit/push tools run in-process via isomorphic-git (`brain/git.mjs`), so
+they need no binary at all. The agent's `bash` tool is a different story: it gets a real git,
+carried in the APK as `libgit.so` and symlinked into `filesDir/git` at launch, with the repo token
+supplied as a credential helper so `clone`, `fetch` and `push` work from the shell. There is still
+no bash — the shell is `/system/bin/sh`. `GET /selftest` verifies the execution environment on any
+device.
 
 ## Updating itself
 

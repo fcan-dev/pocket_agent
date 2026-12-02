@@ -84,6 +84,19 @@ jobs:
           NODE_ANDROID_CACHE: ~/.cache/node-android
         run: bash tools/prepare-node.sh
 
+      # git for the agent's shell. Adds to the same directory prepare-node.sh
+      # filled, so the order matters.
+      - name: Cache the vendored git runtime
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/git-android
+          key: git-android-${{ hashFiles('tools/prepare-git.sh', 'tools/sofix.py', 'tools/extract-deb.py') }}
+
+      - name: Vendor git into the APK
+        env:
+          GIT_ANDROID_CACHE: ~/.cache/git-android
+        run: bash tools/prepare-git.sh
+
       - name: The CA bundle has to be there
         run: test -s app/src/main/assets/node/ca-bundle.crt
 

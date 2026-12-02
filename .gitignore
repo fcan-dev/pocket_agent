@@ -8,8 +8,9 @@ captures/
 .externalNativeBuild/
 .cxx/
 
-# Node (brain)
+# Node (brain, and the setup CLI's one dependency)
 brain/node_modules/
+setup/node_modules/
 brain/*.sqlite
 brain/*.sqlite-*
 brain/config.json

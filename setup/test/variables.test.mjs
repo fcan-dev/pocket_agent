@@ -15,7 +15,7 @@ function happy(t, names) {
 	});
 }
 
-const answers = { provider: "openrouter", model: "openrouter/openai/gpt-5-mini", key: "sk-or-1" };
+const answers = { provider: "openrouter", model: "openai/gpt-5-mini", key: "sk-or-1" };
 
 test("writes provider, model and key, and reads the names back", async (t) => {
 	const fake = happy(t, ["POCKET_MODEL", "POCKET_MODEL_KEY", "POCKET_PROVIDER"]);
@@ -27,7 +27,7 @@ test("writes provider, model and key, and reads the names back", async (t) => {
 	const written = posts.map((c) => JSON.parse(c.stdin));
 	assert.deepEqual(
 		Object.fromEntries(written.map((w) => [w.name, w.value])),
-		{ POCKET_MODEL: "openrouter/openai/gpt-5-mini", POCKET_MODEL_KEY: "sk-or-1", POCKET_PROVIDER: "openrouter" },
+		{ POCKET_MODEL: "openai/gpt-5-mini", POCKET_MODEL_KEY: "sk-or-1", POCKET_PROVIDER: "openrouter" },
 	);
 });
 

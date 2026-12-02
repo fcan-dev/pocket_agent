@@ -23,8 +23,14 @@
 /** The variables this app understands, in the order they are reported. */
 export const VARIABLE_KEYS = ["POCKET_MODEL_KEY", "POCKET_PROVIDER", "POCKET_MODEL", "POCKET_BASE_URL", "POCKET_ENDPOINT_NAME"];
 
-/** The endpoint a `POCKET_BASE_URL` variable registers; its provider id is the slug of this name. */
-export const DEFAULT_ENDPOINT_NAME = "GitHub";
+/**
+ * The endpoint a `POCKET_BASE_URL` variable registers; its provider id is the
+ * slug of this name. Setup writes this name itself for a local endpoint and
+ * carries the same default (`setup/src/providers.mjs`) for the rest; a test
+ * keeps the two equal, because two names for one endpoint is how a person ends
+ * up with "Local" and "GitHub" pointing at the same server.
+ */
+export const DEFAULT_ENDPOINT_NAME = "Local";
 
 /**
  * The baked build asset (`assets/secrets/bootstrap.json`, extracted once on first

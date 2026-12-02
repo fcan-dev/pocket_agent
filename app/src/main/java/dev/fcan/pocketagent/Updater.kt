@@ -94,12 +94,43 @@ object Updater {
 		Update(code, asset.optLong("id"), ASSET_NAME, name)
 	}.getOrNull()
 
+	/**
+	 * Where a downloaded update waits for the installer. The version is in the
+	 * name so a newer release cannot install bytes from the one before it.
+	 */
+	fun apkFile(context: Context, versionCode: Int): File =
+		File(File(context.cacheDir, "updates"), "update-$versionCode.apk")
+
+	/**
+	 * Copy the asset, reporting bytes as they land. A phone on a phone connection
+	 * spends minutes here, and a bar that never moves is not a progress bar.
+	 */
+	fun copyWithProgress(input: java.io.InputStream, output: java.io.OutputStream, total: Long, onProgress: (Long, Long) -> Unit) {
+		val buffer = ByteArray(64 * 1024)
+		var received = 0L
+		onProgress(0L, total)
+		while (true) {
+			val read = input.read(buffer)
+			if (read < 0) break
+			output.write(buffer, 0, read)
+			received += read
+			onProgress(received, total)
+		}
+		output.flush()
+	}
+
 	/** Download the release asset into the cache dir, following the signed redirect by hand. */
-	suspend fun download(context: Context, repoUrl: String, token: String, update: Update): File =
+	suspend fun download(
+		context: Context,
+		repoUrl: String,
+		token: String,
+		update: Update,
+		onProgress: (Long, Long) -> Unit = { _, _ -> },
+	): File =
 		withContext(Dispatchers.IO) {
 			val (owner, repo) = parseRepo(repoUrl) ?: error("cannot parse repo url")
-			val target = File(context.cacheDir, "updates").apply { mkdirs() }
-			val apk = File(target, "update.apk")
+			val apk = apkFile(context, update.versionCode)
+			apk.parentFile?.mkdirs()
 
 			val asset = open(
 				"https://api.github.com/repos/$owner/$repo/releases/assets/${update.assetId}",
@@ -108,29 +139,41 @@ object Updater {
 				token,
 			).apply { instanceFollowRedirects = false }
 
-			var stream: java.io.InputStream
-			try {
-				val code = asset.responseCode
-				stream = when (code) {
-					in 200..299 -> asset.inputStream
-					301, 302, 303, 307, 308 -> {
-						val location = asset.getHeaderField("Location") ?: error("redirect without location")
-						// The signed URL carries its own credentials.
-						(URL(location).openConnection() as HttpURLConnection).apply {
-							connectTimeout = 10_000
-							readTimeout = 60_000
-							setRequestProperty("User-Agent", USER_AGENT)
-						}.inputStream
-					}
-					else -> error("download failed: HTTP $code")
-				}
-			} finally {
+			// The bytes come from wherever the redirect points; its length is what
+			// the bar can be measured against. The redirect answer itself carries no
+			// body, so it is disconnected before the signed URL is read.
+			val code = asset.responseCode
+			val redirected = code == 301 || code == 302 || code == 303 || code == 307 || code == 308
+			if (code !in 200..299 && !redirected) error("download failed: HTTP $code")
+
+			val source: HttpURLConnection = if (redirected) {
+				val location = asset.getHeaderField("Location") ?: error("redirect without location")
 				asset.disconnect()
+				// The signed URL carries its own credentials.
+				(URL(location).openConnection() as HttpURLConnection).apply {
+					connectTimeout = 10_000
+					readTimeout = 60_000
+					setRequestProperty("User-Agent", USER_AGENT)
+				}
+			} else {
+				asset
 			}
 
-			stream.use { input -> apk.outputStream().use { input.copyTo(it) } }
+			val total = source.contentLengthLong
+			try {
+				source.inputStream.use { input ->
+					apk.outputStream().use { output -> copyWithProgress(input, output, total, onProgress) }
+				}
+			} finally {
+				source.disconnect()
+			}
 			apk
 		}
+
+
+	/** The cached APK for this release, when a previous download finished. */
+	fun downloaded(context: Context, update: Update): File? =
+		apkFile(context, update.versionCode).takeIf { it.isFile && it.length() > 0L }
 
 	fun canInstall(context: Context): Boolean =
 		context.packageManager.canRequestPackageInstalls()

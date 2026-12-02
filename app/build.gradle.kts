@@ -92,4 +92,10 @@ dependencies {
 	implementation("androidx.compose.ui:ui-graphics")
 	implementation("androidx.compose.material3:material3")
 	implementation("androidx.compose.material:material-icons-core")
+	// Markdown parsing for replies. pi's TUI uses `marked` and draws its own
+	// output; this is the JVM equivalent of that split — the parser is the
+	// dependency, the renderer (ui/MarkdownView.kt) is ours.
+	implementation("org.commonmark:commonmark:0.24.0")
+	implementation("org.commonmark:commonmark-ext-gfm-tables:0.24.0")
+	implementation("org.commonmark:commonmark-ext-gfm-strikethrough:0.24.0")
 }

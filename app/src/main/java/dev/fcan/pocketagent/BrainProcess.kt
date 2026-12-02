@@ -193,6 +193,9 @@ object BrainProcess {
 			extractAssets(context)
 			mirrorBootstrap(context)
 			reapPrevious(context)
+			// The agent's shell gets a real git, with the repo token as its
+			// credential. A build without it simply reports nothing.
+			val git = runCatching { GitRuntime.ensure(context) }.getOrNull()
 			val script = File(dataDir(context), "main.mjs")
 			val pb = ProcessBuilder(binary.absolutePath, script.absolutePath)
 			pb.directory(dataDir(context))
@@ -204,6 +207,14 @@ object BrainProcess {
 			pb.environment()["BRAIN_BUILD"] = currentBuild(context)
 			// Android has no bash; use the system shell for the agent's bash tool.
 			pb.environment()["SHELL_PATH"] = "/system/bin/sh"
+			// git lives in files/git, symlinked at the native libs it is made of.
+			if (git?.available == true) {
+				pb.environment()["POCKET_GIT_BIN"] = git.bin.absolutePath
+				pb.environment()["POCKET_GIT_EXEC"] = git.exec.absolutePath
+			}
+			// git wants somewhere for a global config; the brain's own directory is
+			// writable and is wiped with it.
+			pb.environment()["HOME"] = dataDir(context).absolutePath
 			// Android has no OpenSSL cert path; the vendored bundle is the only one.
 			val ca = File(dataDir(context), "ca-bundle.crt")
 			if (ca.exists()) pb.environment()["NODE_EXTRA_CA_CERTS"] = ca.absolutePath

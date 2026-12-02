@@ -5,6 +5,7 @@
 	<uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
 	<uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
 	<uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
+	<uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
 	<uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
 	<uses-permission android:name="android.permission.WAKE_LOCK" />
 
@@ -43,6 +44,14 @@
 				android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
 				android:value="Keeps the on-device coding agent running so a reply can finish after you leave the app." />
 		</service>
+
+		<!-- The update download outlives the screen that started it: tens of
+		     megabytes, and leaving the app must not throw the bytes away. -->
+		<service
+			android:name=".UpdateService"
+			android:exported="false"
+			android:foregroundServiceType="dataSync"
+			android:stopWithTask="false" />
 
 		<!-- Lets the app hand a downloaded APK to the package installer. -->
 		<provider

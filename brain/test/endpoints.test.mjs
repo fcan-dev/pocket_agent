@@ -167,12 +167,24 @@ test("prompt preview shows the built-in preamble when none is set", async () => 
 	const sections = before.promptPreview;
 	assert.deepEqual(
 		sections.map((s) => s.title),
-		["preamble", "how to work here", "working directory"],
+		["preamble", "how to work with you", "how to work here", "working directory"],
 	);
 	assert.equal(sections[0].locked, false);
 	assert.match(sections[0].text, /Pocket Agent/);
 	assert.equal(sections[1].locked, true);
 	assert.equal(sections[2].locked, true);
+	assert.equal(sections[3].locked, true);
+});
+
+test("prompt preview teaches how to behave with the person", async () => {
+	const body = await (await fetch(`${base}/config`)).json();
+	const how = body.promptPreview.find((s) => s.title === "how to work with you");
+	assert.ok(how, `no behaviour section in ${JSON.stringify(body.promptPreview.map((s) => s.title))}`);
+	assert.equal(how.locked, true, "the behaviour section must not be editable away");
+	assert.match(how.text, /answered, not built on/);
+	assert.match(how.text, /waits for a yes/);
+	assert.match(how.text, /name both/);
+	assert.match(how.text, /this is a phone/i);
 });
 
 test("prompt preview teaches how to work on this app", async () => {

@@ -4,51 +4,36 @@
  * The phone has to reach the release through a browser where it is already
  * signed in to GitHub — that is how a private repo's APK can be downloaded
  * without the APK's own token, which does not exist until it is built. So the
- * handoff is a URL, and a QR when the machine can draw one.
+ * handoff is a URL, drawn as a QR.
+ *
+ * The QR is drawn by this package, not by whatever the machine happens to have
+ * installed. Probing for `qrencode` and for Python's `qrcode` module meant the
+ * one step that cannot end in typing ended in a URL on every machine without
+ * them, which was most of them.
  */
-import { spawnSync } from "node:child_process";
+import qrcode from "qrcode-terminal";
 
 export function releaseUrl(owner, name) {
 	return `https://github.com/${owner}/${name}/releases/latest`;
 }
 
-function which(bin) {
-	const result = spawnSync("sh", ["-c", `command -v ${bin}`], { encoding: "utf8" });
-	return result.status === 0 ? result.stdout.trim() || null : null;
+/** Half-height blocks: a code that fits a terminal and still resolves on a phone. */
+function drawQr(text) {
+	let out = "";
+	qrcode.generate(text, { small: true }, (qr) => {
+		out = qr;
+	});
+	return out;
 }
 
-function run(bin, args) {
-	const result = spawnSync(bin, args, { encoding: "utf8" });
-	return result.status === 0 ? (result.stdout ?? "") : "";
-}
-
-const ASCIINOTES = {
-	python: (url) =>
-		`import qrcode,sys; qr=qrcode.QRCode(border=1); qr.add_data(${JSON.stringify(url)}); qr.print_ascii(invert=True)`,
-};
-
-/** QR if anything here can draw one, the URL always. */
+/** The QR, the URL under it, and one line saying what to do. */
 export async function renderHandoff(url, deps = {}) {
-	const has = deps.which ?? which;
-	const exec = deps.run ?? run;
-
-	let qr = "";
-	if (has("qrencode")) {
-		qr = exec("qrencode", ["-t", "ANSIUTF8", url]);
-	} else if (has("python3")) {
-		const probe = spawnSync("python3", ["-c", "import qrcode"], { encoding: "utf8" });
-		if (probe.status === 0) {
-			qr = exec("python3", ["-c", ASCIINOTES.python(url)]);
-		}
-	}
+	const draw = deps.draw ?? drawQr;
+	const qr = draw(url);
 
 	const lines = [];
 	lines.push("");
-	if (qr.trim()) {
-		lines.push(qr.replace(/\s+$/, ""));
-	} else {
-		lines.push("Install it from this page on the phone:");
-	}
+	lines.push(qr.trim() ? qr.replace(/\s+$/, "") : "Scan the URL below on the phone:");
 	lines.push("");
 	lines.push(url);
 	lines.push("");

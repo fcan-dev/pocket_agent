@@ -20,14 +20,16 @@ async function api(t, handler) {
 
 test("the list has a local option and a default per provider", () => {
 	assert.ok(PROVIDERS.some((p) => p.id === "local" && p.needsKey === false));
-	assert.equal(providerById("openrouter").defaultModel, "openrouter/openai/gpt-5-mini");
+	// An OpenRouter id, not pi's CLI `provider/model` form: the brain stores the
+	// provider separately, so a prefix here would be part of the model id.
+	assert.equal(providerById("openrouter").defaultModel, "openai/gpt-5-mini");
 	assert.equal(providerById("nope"), undefined);
 });
 
 test("openrouter's catalogue is public", async (t) => {
-	const { base } = await api(t, () => ({ body: { data: [{ id: "openrouter/openai/gpt-5-mini" }, { id: "openrouter/anthropic/claude-sonnet-4" }] } }));
+	const { base } = await api(t, () => ({ body: { data: [{ id: "openai/gpt-5-mini" }, { id: "anthropic/claude-sonnet-4" }] } }));
 	const ids = await fetchModelIds("openrouter", { baseUrl: base, fetchImpl: (u, o) => fetch(u, o) });
-	assert.deepEqual(ids, ["openrouter/openai/gpt-5-mini", "openrouter/anthropic/claude-sonnet-4"]);
+	assert.deepEqual(ids, ["openai/gpt-5-mini", "anthropic/claude-sonnet-4"]);
 });
 
 test("openai sends the key, local does not need one", async (t) => {
@@ -60,12 +62,42 @@ test("model pick from the fetched list, by number", async () => {
 	const ctx = { isTTY: true, ask: async (_q, d) => d, log: { say() {}, warn() {} } };
 	const model = await chooseModel(ctx, {
 		provider: "openrouter",
-		models: ["openrouter/openai/gpt-5-mini", "openrouter/anthropic/claude-sonnet-4"],
+		models: ["openai/gpt-5-mini", "anthropic/claude-sonnet-4"],
 	});
-	assert.equal(model, "openrouter/openai/gpt-5-mini");
+	assert.equal(model, "openai/gpt-5-mini");
 });
 
 test("model pick falls back to the default when nothing can be listed", async () => {
 	const ctx = { isTTY: true, ask: async () => "", log: { say() {}, warn() {} } };
-	assert.equal(await chooseModel(ctx, { provider: "openrouter", models: null }), "openrouter/openai/gpt-5-mini");
+	assert.equal(await chooseModel(ctx, { provider: "openrouter", models: null }), "openai/gpt-5-mini");
+});
+
+test("a run that cannot ask takes the default when the provider lists it", async () => {
+	const ctx = { isTTY: false, log: { say() {}, warn() {} } };
+	assert.equal(
+		await chooseModel(ctx, { provider: "openrouter", models: ["meta/llama", "openai/gpt-5-mini"] }),
+		"openai/gpt-5-mini",
+	);
+});
+
+test("a retired default falls back to its own family, not to the first entry", async () => {
+	const warned = [];
+	const ctx = { isTTY: false, log: { say() {}, warn: (text) => warned.push(text) } };
+	const model = await chooseModel(ctx, { provider: "openrouter", models: ["meta/llama", "openai/gpt-5-mini:batch"] });
+	assert.equal(model, "openai/gpt-5-mini:batch");
+	assert.match(warned[0], /no longer lists/);
+});
+
+test("nothing related is left: the first entry, said out loud", async () => {
+	const warned = [];
+	const ctx = { isTTY: false, log: { say() {}, warn: (text) => warned.push(text) } };
+	assert.equal(await chooseModel(ctx, { provider: "openrouter", models: ["meta/llama", "x/y"] }), "meta/llama");
+	assert.match(warned[0], /no longer lists/);
+});
+
+test("a local endpoint has no default to miss", async () => {
+	const warned = [];
+	const ctx = { isTTY: false, log: { say() {}, warn: (text) => warned.push(text) } };
+	assert.equal(await chooseModel(ctx, { provider: "local", models: ["qwen3-coder"] }), "qwen3-coder");
+	assert.deepEqual(warned, []);
 });

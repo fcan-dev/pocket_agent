@@ -28,19 +28,20 @@ test("a failed run names the failing step", async (t) => {
 });
 
 test("handoff always prints the URL", async () => {
-	const out = await renderHandoff(URL_, { which: () => null, run: () => "", isTTY: false });
+	const out = await renderHandoff(URL_, { draw: () => "" });
 	assert.match(out, /^https:\/\/github\.com\/me\/r\/releases\/latest$/m);
 	assert.match(out, /Nothing to type/);
 });
 
-test("handoff prefers a QR when qrencode is installed", async () => {
-	const out = await renderHandoff(URL_, {
-		which: (bin) => (bin === "qrencode" ? "/usr/bin/qrencode" : null),
-		run: () => "QRBLOCK\n",
-		isTTY: false,
-	});
-	assert.match(out, /QRBLOCK/);
-	assert.match(out, /releases\/latest/);
+test("handoff draws the QR itself, with no tool to find", async () => {
+	const out = await renderHandoff(URL_, { draw: (text) => `QR<${text}>\n` });
+	assert.match(out, /QR<https:\/\/github\.com\/me\/r\/releases\/latest>/);
+});
+
+test("the bundled renderer produces a terminal QR", async () => {
+	// Not a shape test: a code that came out empty or as text would still pass one.
+	const out = await renderHandoff(URL_);
+	assert.match(out, /[\u2580\u2584\u2588]/, "the QR is drawn in block characters");
 });
 
 test("the release URL is the fork's rolling release", () => {

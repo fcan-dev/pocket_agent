@@ -53,6 +53,7 @@ import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite
 import { CodingTools } from "@earendil-works/pi-durable/tools";
 import * as repo from "./git.mjs";
 import { createShipTools } from "./ship.mjs";
+import { shellEnvironment } from "./shell.mjs";
 import {
 	clearOverrides,
 	fetchVariables,
@@ -263,6 +264,29 @@ if (!config.repoUrl && repo.isRepo(WORKSPACE)) {
 await provision("startup");
 for (const endpoint of config.endpoints ?? []) void probeEndpoint(endpoint);
 
+/** What the shell can do, which depends on whether the build carried git. */
+const shellToolsText = () =>
+	process.env.POCKET_GIT_BIN
+		? `Coding tools are read, write, edit, and bash. The shell is Android's /system/bin/sh. It has no bash and no npm, but it has a real git, already authenticated with the repo token: status, log, diff, clone and push all work from the shell.
+
+For this repo, prefer the commit and push tools. The Git screen and the build watcher follow what they did; a push from the shell is invisible to them.`
+		: "Coding tools are read, write, edit, and bash. The shell is Android's /system/bin/sh. It has no bash, git, or npm.";
+
+// How to behave with the person holding the phone. Without it the agent answers
+// a question by editing files, or starts a feature without saying which shape it
+// will take — the two ways a good agent becomes an annoying one. Locked, like the
+// device facts: this is how the product behaves, not user writing.
+const howToWorkWithTheUserText = () =>
+	`A question is answered, not built on. Change the app only when the user asks for a change.
+
+A small, obvious fix — a typo, one line, a bug you just diagnosed — is done and reported. No ceremony.
+
+Anything bigger — a new screen, a behaviour change, a refactor — gets a few lines saying which shape you will give it, and waits for a yes. When two ways are real, name both, say which you would pick and why.
+
+Do not write design documents here unless the user asks for one.
+
+Before a long run of tool calls, say in one line what you are doing. At the end, say what changed, why, and what is still open. Keep it short: this is a phone.`;
+
 // How to behave on a device that cannot build itself, and the shell the product
 // is growing into. The agent gets a fresh model session every turn, so without
 // this it re-derives the app from scratch. Locked because these are facts about
@@ -279,7 +303,7 @@ Commit and push only when the user asks, including when they only say so in chat
 
 Pushing main starts the build and publishes a new APK. After a push, use the build tool and report what it says. When the build succeeds, the update appears under Settings → Brain. The user taps Install. You cannot install the APK.
 
-Coding tools are read, write, edit, and bash. The shell is Android's /system/bin/sh. It has no bash, git, or npm.
+${shellToolsText()}
 
 The shell to keep: Chat on the left, then tabs the user adds for any purpose they name, Git pinned at the far right, Settings as the gear. A new tab sits next to Chat and can be anything they ask for. Do not replace that with a fixed menu of functions. When you change the top bar, leave Git at the far right.`;
 
@@ -303,6 +327,7 @@ const PocketAgent = defineExtension({
 	tools: shipTools,
 	sections: [
 		section("preamble", () => config.systemPrompt?.trim() || DEFAULT_PREAMBLE, { tag: false }),
+		section("how-to-work-with-the-user", howToWorkWithTheUserText, { tag: false }),
 		section("how-to-work", howToWorkSectionText, { tag: false }),
 		section("cwd", (input) => input.env?.cwd),
 	],
@@ -311,6 +336,7 @@ const PocketAgent = defineExtension({
 /** The actual prompt the model receives: the app renders this, never re-derives it. */
 const promptPreview = () => [
 	{ title: "preamble", text: config.systemPrompt?.trim() || DEFAULT_PREAMBLE, locked: false },
+	{ title: "how to work with you", text: howToWorkWithTheUserText(), locked: true },
 	{ title: "how to work here", text: howToWorkSectionText(), locked: true },
 	{ title: "working directory", text: WORKSPACE, locked: true },
 ];
@@ -325,7 +351,18 @@ const harness = await Harness.open(
 		models,
 		registry,
 		env: (target) =>
-			new NodeExecutionEnv({ cwd: target.cwd ?? WORKSPACE, shellPath: SHELL }),
+			new NodeExecutionEnv({
+				cwd: target.cwd ?? WORKSPACE,
+				shellPath: SHELL,
+				// The token is read per call, so a key saved in Settings is the one git
+				// uses on the next command without restarting the brain.
+				shellEnv: shellEnvironment({
+					gitBin: process.env.POCKET_GIT_BIN,
+					gitExec: process.env.POCKET_GIT_EXEC,
+					home: process.env.HOME,
+					token: config.repoToken,
+				}),
+			}),
 	},
 	ctx,
 );

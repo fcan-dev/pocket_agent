@@ -29,6 +29,31 @@ export async function chooseProvider(ctx) {
 	return providerById(answer) ?? { id: answer, label: answer, needsKey: true, defaultModel: "" };
 }
 
+/**
+ * The model a run that cannot ask takes: the default when the provider still
+ * lists it, then the same family (`gpt-5-mini` finds `openai/gpt-5-mini` and
+ * `gpt-5-mini:batch`), then whatever the provider lists first.
+ *
+ * The first entry is the worst of the three: a provider's order is not a
+ * recommendation, and a retired default should not quietly become an unrelated
+ * model. Saying which one it took is the point — silence is how a run ends up on
+ * a model nobody chose.
+ */
+function pickWithoutAsking(ctx, spec, models) {
+	const wanted = spec?.defaultModel ?? "";
+	if (!wanted) return models[0];
+	if (models.includes(wanted)) return wanted;
+
+	// A tag (`:batch`, `:free`) and a vendor prefix are not part of the family:
+	// `openai/gpt-5-mini:batch` is still the model this default names.
+	const family = (id) => id.split(":")[0].split("/").pop();
+	const wantedFamily = family(wanted);
+	const related = models.find((id) => family(id) === wantedFamily);
+	const picked = related ?? models[0];
+	ctx.log?.warn?.(`the provider no longer lists "${wanted}"; using "${picked}"`);
+	return picked;
+}
+
 export async function chooseModel(ctx, { provider, models }) {
 	if (ctx.answers?.model) return ctx.answers.model;
 	const spec = providerById(provider);
@@ -40,7 +65,7 @@ export async function chooseModel(ctx, { provider, models }) {
 		return (await ask("Model id", fallback)).trim() || fallback;
 	}
 
-	if (!ctx.isTTY) return models.includes(spec?.defaultModel) ? spec.defaultModel : models[0];
+	if (!ctx.isTTY) return pickWithoutAsking(ctx, spec, models);
 
 	const ask = ctx.ask ?? ((question, d) => askLine(question, ctx, d));
 	const filter = (await ask("Filter models? (Enter for all)", "")).trim().toLowerCase();

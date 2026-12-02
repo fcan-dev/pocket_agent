@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Does tools/prepare-node.sh still name files Termux actually serves?
+# Do tools/prepare-node.sh and tools/prepare-git.sh still name files Termux
+# actually serves?
 #
 # Termux's pool/main/ paths embed the package version and the pool keeps only
 # current versions, so a pin rots within weeks: on a cold Actions cache the build
@@ -12,18 +13,21 @@
 set -uo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-SCRIPT="$ROOT/tools/prepare-node.sh"
 BASE="https://packages.termux.dev/apt/termux-main"
 CACHE="${NODE_ANDROID_CACHE:-$ROOT/.cache/node-android}"
+GIT_CACHE="${GIT_ANDROID_CACHE:-$ROOT/.cache/git-android}"
 
+# Both scripts, one check: they pin the same kind of file against the same pool.
 debs=()
-while IFS= read -r line; do debs+=("$line"); done < <(
-	grep -oE '"pool/main/[^"]+"' "$SCRIPT" | tr -d '"'
-)
 copied=()
-while IFS= read -r line; do copied+=("$line"); done < <(
-	grep -oE 'copy "\$P/[^"]+"' "$SCRIPT" | sed -E 's#copy "\$P/##; s/"$//'
-)
+for SCRIPT in "$ROOT/tools/prepare-node.sh" "$ROOT/tools/prepare-git.sh"; do
+	while IFS= read -r line; do debs+=("$line"); done < <(
+		grep -oE '"pool/main/[^"]+"' "$SCRIPT" | tr -d '"'
+	)
+	while IFS= read -r line; do copied+=("$line"); done < <(
+		grep -oE 'copy "\$P/[^"]+"' "$SCRIPT" | sed -E 's#copy "\$P/##; s/"$//'
+	)
+done
 
 # What the repo serves today, so a stale pin prints its own replacement.
 INDEX="$(mktemp)"
@@ -58,20 +62,26 @@ for fn in "${debs[@]}"; do
 done
 
 echo "== downloading + extracting to check the copied .so names"
-mkdir -p "$CACHE/debs" "$CACHE/ext"
-for fn in "${debs[@]}"; do
-	out="$CACHE/debs/$(basename "$fn")"
-	[ -s "$out" ] || curl -fsS "$BASE/${fn//:/%3A}" -o "$out" 2>/dev/null || true
+for dir in "$CACHE" "$GIT_CACHE"; do
+	mkdir -p "$dir/debs" "$dir/ext"
+	for fn in "${debs[@]}"; do
+		out="$dir/debs/$(basename "$fn")"
+		[ -s "$out" ] || curl -fsS "$BASE/${fn//:/%3A}" -o "$out" 2>/dev/null || true
+	done
+	python3 "$ROOT/tools/extract-deb.py" "$dir/debs" "$dir/ext" >/dev/null 2>&1 || true
 done
-python3 "$ROOT/tools/extract-deb.py" "$CACHE/debs" "$CACHE/ext" >/dev/null 2>&1 || true
 for path in "${copied[@]}"; do
-	if [ -f "$CACHE/ext/$path" ]; then
+	hit=""
+	for dir in "$CACHE" "$GIT_CACHE"; do
+		[ -f "$dir/ext/$path" ] && hit="$dir/ext/$path"
+	done
+	if [ -n "$hit" ]; then
 		echo "   ok    $path"
 	else
 		fail=1
-		echo "   miss  $path  (dir has: $(ls "$CACHE/ext/$(basename "${path%/*}")/data/data/com.termux/files/usr/lib" 2>/dev/null | tr '\n' ' '))"
+		echo "   miss  $path  (dir has: $(ls "$CACHE"/ext/*/data/data/com.termux/files/usr/lib 2>/dev/null | xargs -n1 basename 2>/dev/null | tr '\n' ' '))"
 	fi
 done
 
-[ "$fail" = 0 ] && echo "== pins are current" || echo "== STALE PINS: prepare-node.sh will fail on a cold cache"
+[ "$fail" = 0 ] && echo "== pins are current" || echo "== STALE PINS: prepare-node.sh or prepare-git.sh will fail on a cold cache"
 exit "$fail"

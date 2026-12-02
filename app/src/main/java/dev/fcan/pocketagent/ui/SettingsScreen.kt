@@ -24,6 +24,7 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExposedDropdownMenuBox
 import androidx.compose.material3.ExposedDropdownMenuDefaults
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
@@ -47,6 +48,7 @@ import dev.fcan.pocketagent.Endpoint
 import dev.fcan.pocketagent.Health
 import dev.fcan.pocketagent.Settings
 import dev.fcan.pocketagent.Update
+import dev.fcan.pocketagent.UpdateDownload
 import dev.fcan.pocketagent.Provisioning
 import dev.fcan.pocketagent.catalogLabel
 import dev.fcan.pocketagent.parseEndpoints
@@ -81,7 +83,7 @@ fun SettingsScreen(
 	startNote: String,
 	logTail: String,
 	update: Update?,
-	updateBusy: Boolean,
+	updateProgress: UpdateDownload.State?,
 	updateNote: String,
 	onSaveSettings: (Settings) -> Unit,
 	onConfigChanged: () -> Unit,
@@ -136,7 +138,7 @@ fun SettingsScreen(
 					startNote = startNote,
 					logTail = logTail,
 					update = update,
-					updateBusy = updateBusy,
+					updateProgress = updateProgress,
 					updateNote = updateNote,
 					onRestart = onRestart,
 					onInstall = onInstall,
@@ -504,7 +506,7 @@ private fun BrainTab(
 	startNote: String,
 	logTail: String,
 	update: Update?,
-	updateBusy: Boolean,
+	updateProgress: UpdateDownload.State?,
 	updateNote: String,
 	onRestart: () -> Unit,
 	onInstall: () -> Unit,
@@ -554,19 +556,21 @@ private fun BrainTab(
 		}
 
 		update?.let {
-			UpdateStrip(update = it, busy = updateBusy, note = updateNote, onInstall = onInstall)
+			UpdateStrip(update = it, progress = updateProgress, note = updateNote, onInstall = onInstall)
 		}
 	}
 }
 
 @Composable
-private fun UpdateStrip(update: Update, busy: Boolean, note: String, onInstall: () -> Unit) {
+private fun UpdateStrip(update: Update, progress: UpdateDownload.State?, note: String, onInstall: () -> Unit) {
+	val running = progress?.running == true
 	Column(
 		modifier = Modifier
 			.fillMaxWidth()
 			.clip(ShapeScale.cardShape)
 			.border(1.dp, Outline, ShapeScale.cardShape)
 			.padding(12.dp),
+		verticalArrangement = Arrangement.spacedBy(8.dp),
 	) {
 		Row(verticalAlignment = Alignment.CenterVertically) {
 			Text(
@@ -576,8 +580,33 @@ private fun UpdateStrip(update: Update, busy: Boolean, note: String, onInstall: 
 				color = TextPrimary,
 				modifier = Modifier.weight(1f),
 			)
-			Button(enabled = !busy, onClick = onInstall, shape = ShapeScale.pill) {
-				Text(if (busy) "Installing" else "Install")
+			Button(enabled = !running, onClick = onInstall, shape = ShapeScale.pill) {
+				Text(
+					when {
+						running -> progress?.percent?.let { "$it%" } ?: "Downloading"
+						progress?.done == true -> "Install"
+						else -> "Install"
+					},
+				)
+			}
+		}
+		if (running) {
+			val fraction = progress?.fraction
+			// No Content-Length means no honest percentage: an indeterminate bar
+			// still says "working", a fake number would lie.
+			if (fraction != null) {
+				LinearProgressIndicator(
+					progress = { fraction },
+					modifier = Modifier.fillMaxWidth(),
+					color = Accent,
+					trackColor = Outline,
+				)
+			} else {
+				LinearProgressIndicator(
+					modifier = Modifier.fillMaxWidth(),
+					color = Accent,
+					trackColor = Outline,
+				)
 			}
 		}
 		if (note.isNotBlank()) {

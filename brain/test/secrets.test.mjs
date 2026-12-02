@@ -68,12 +68,15 @@ test("what the user set in Settings outranks the variable next boot", () => {
 
 test("a base URL variable updates its endpoint instead of stacking another", () => {
 	const plan = planProvisioning({
-		config: { endpoints: [{ name: "GitHub", baseUrl: "http://old/v1" }, { name: "Mac", baseUrl: "http://mac/v1" }] },
+		config: { endpoints: [{ name: DEFAULT_ENDPOINT_NAME, baseUrl: "http://old/v1" }, { name: "Mac", baseUrl: "http://mac/v1" }] },
 		variables: { POCKET_BASE_URL: "http://new/v1" },
 		endpointSlug: slug,
 		isKnownModel: () => true,
 	});
-	assert.deepEqual(plan.patch.endpoints, [{ name: "GitHub", baseUrl: "http://new/v1" }, { name: "Mac", baseUrl: "http://mac/v1" }]);
+	assert.deepEqual(plan.patch.endpoints, [
+		{ name: DEFAULT_ENDPOINT_NAME, baseUrl: "http://new/v1" },
+		{ name: "Mac", baseUrl: "http://mac/v1" },
+	]);
 });
 
 test("a variable key lands on the local endpoint it names, not only on the built-in slot", () => {

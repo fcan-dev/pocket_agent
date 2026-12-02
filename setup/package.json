@@ -20,5 +20,8 @@
 	],
 	"scripts": {
 		"test": "node --test --test-concurrency=1"
+	},
+	"dependencies": {
+		"qrcode-terminal": "^0.12.0"
 	}
 }

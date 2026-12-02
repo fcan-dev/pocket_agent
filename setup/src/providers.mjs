@@ -10,7 +10,9 @@ export const PROVIDERS = [
 		id: "openrouter",
 		label: "openrouter (one key, many models)",
 		needsKey: true,
-		defaultModel: "openrouter/openai/gpt-5-mini",
+		// An OpenRouter model id, not pi's CLI `provider/model` form: the brain
+		// stores the provider separately, so the prefix would be part of the id.
+		defaultModel: "openai/gpt-5-mini",
 		list: "https://openrouter.ai/api/v1/models",
 	},
 	{ id: "openai", label: "openai", needsKey: true, defaultModel: "gpt-5-mini", list: "/models" },
@@ -30,7 +32,11 @@ export function providerById(id) {
 	return PROVIDERS.find((p) => p.id === wanted);
 }
 
-/** The endpoint name the brain registers a `POCKET_BASE_URL` under. */
+/**
+ * The endpoint name the brain registers a `POCKET_BASE_URL` under.
+ * `brain/secrets.mjs` carries the same default for the case setup never writes
+ * the variable; a test in `brain/test/catalog.test.mjs` keeps them equal.
+ */
 export const DEFAULT_ENDPOINT_NAME = "Local";
 
 /** The same slug the brain gives an endpoint; its provider id has to match. */
