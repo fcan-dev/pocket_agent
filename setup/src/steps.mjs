@@ -120,6 +120,47 @@ export async function ensureFork(ctx) {
 	return { owner, name, url: `https://github.com/${slug}` };
 }
 
+/**
+ * Step 1b: an existing fork has to carry upstream's commits.
+ *
+ * A fork moves only when someone moves it. Setup run a second time against an
+ * existing fork clones upstream, points origin at the fork, and builds the
+ * fork's `main` — which is whatever the last build left there. Without this,
+ * "run setup again" quietly produces an APK of the old code.
+ *
+ * Fast-forward only. A fork the phone has committed to cannot be synced without
+ * losing those commits, and that is the person's decision: it is a warning, and
+ * the build goes ahead with what the fork has.
+ */
+export async function ensureForkSynced(ctx, fork) {
+	const slug = `${fork.owner}/${fork.name}`;
+	const head = (repo) =>
+		gh(ctx, ["api", `repos/${repo}/commits/main`, "--jq", ".sha"], { allowFailure: true }).stdout.trim();
+
+	const forkHead = head(slug);
+	const upstream = head(ctx.repo);
+	if (!forkHead || !upstream) {
+		ctx.log.warn(`could not read ${slug}@main or ${ctx.repo}@main; building what the fork has`);
+		return false;
+	}
+	if (forkHead === upstream) {
+		ctx.log.ok(`fork is at ${ctx.repo}@main`);
+		return true;
+	}
+
+	ctx.log.step(`syncing ${slug} with ${ctx.repo}@main`);
+	const result = gh(ctx, ["repo", "sync", slug, "--source", ctx.repo, "--branch", "main"], { allowFailure: true });
+	if (result.code === 0) {
+		ctx.log.ok(`fork fast-forwarded to ${upstream.slice(0, 7)}`);
+		return true;
+	}
+	ctx.log.warn(
+		`${slug} has commits ${ctx.repo}@main does not (the phone pushes its own edits there), so it cannot fast-forward. ` +
+			"The build will use what the fork has; merge them and run this again for the new code.",
+	);
+	return false;
+}
+
 /** Step 2: the fork's Actions have to be on before a build can exist. */
 export async function ensureActions(ctx, fork) {
 	const slug = `${fork.owner}/${fork.name}`;

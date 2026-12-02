@@ -4,7 +4,7 @@ import { fileURLToPath } from "node:url";
 import { SetupError } from "./errors.mjs";
 import { createLog } from "./log.mjs";
 import { preflight } from "./preflight.mjs";
-import { ensureActions, ensureClone, ensureFork, ensureVariables, startBuild, waitForBuild } from "./steps.mjs";
+import { ensureActions, ensureClone, ensureFork, ensureForkSynced, ensureVariables, startBuild, waitForBuild } from "./steps.mjs";
 import { ensureKeystore } from "./keystore.mjs";
 import { ensureBootstrapToken } from "./pat.mjs";
 import { releaseUrl, renderHandoff } from "./handoff.mjs";
@@ -122,6 +122,9 @@ export async function run(opts, env = process.env) {
 
 		ctx.dir = await ensureClone(ctx);
 		const fork = await ensureFork(ctx);
+		// A fork is not a mirror: run this again against an existing one and the
+		// build would use whatever it had last time.
+		await ensureForkSynced(ctx, fork);
 		await ensureActions(ctx, fork);
 		// The token is verified before the key exists, so a token missing
 		// `variables: read` fails while nothing has been written. Presenting a
@@ -151,7 +154,7 @@ export async function run(opts, env = process.env) {
 function whatWouldHappen(ctx) {
 	return [
 		`would clone ${ctx.repo} into ${ctx.dir}`,
-		`would fork ${ctx.repo} privately${ctx.org ? ` into ${ctx.org}` : ""}`,
+		`would fork ${ctx.repo} privately${ctx.org ? ` into ${ctx.org}` : ""} (or fast-forward an existing fork to it)`,
 		'would ask for a fine-grained token (one browser page) and prove it can read variables',
 		'would write the signing key (4 secrets)',
 		ctx.skipModel ? 'would leave the model settings alone' : 'would write the model settings (3 variables)',

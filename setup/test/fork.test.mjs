@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { mkdirSync } from "node:fs";
 import { spawnSync } from "node:child_process";
-import { ensureFork, ensureActions } from "../src/steps.mjs";
+import { ensureFork, ensureForkSynced, ensureActions } from "../src/steps.mjs";
 import { installFakeGh } from "../testing/fake-gh.mjs";
 import { makeCtx } from "../testing/ctx.mjs";
 
@@ -75,4 +75,38 @@ test("enables Actions and the workflow", async (t) => {
 	});
 	await ensureActions(makeCtx({ env: fake.env }), FORK);
 	assert.equal(fake.calls().length, 2);
+});
+
+test("an existing fork already at upstream's head is left alone", async (t) => {
+	const fake = installFakeGh(t, {
+		"api repos/me/r/commits/main": { stdout: "abc1234\n" },
+		"api repos/o/r/commits/main": { stdout: "abc1234\n" },
+	});
+	const synced = await ensureForkSynced(makeCtx({ env: fake.env }), FORK);
+	assert.equal(synced, true);
+	assert.equal(fake.calls().filter((c) => c.argv[0] === "repo").length, 0, "no sync call when there is nothing to sync");
+});
+
+test("a stale fork is fast-forwarded before the build", async (t) => {
+	const fake = installFakeGh(t, {
+		"api repos/me/r/commits/main": { stdout: "old1111\n" },
+		"api repos/o/r/commits/main": { stdout: "new2222\n" },
+		"repo sync": { code: 0 },
+	});
+	const synced = await ensureForkSynced(makeCtx({ env: fake.env }), FORK);
+	assert.equal(synced, true);
+	assert.ok(fake.calls().some((c) => c.argv.join(" ") === "repo sync me/r --source o/r --branch main"));
+});
+
+test("a fork the phone committed to is a warning, not a wall", async (t) => {
+	const fake = installFakeGh(t, {
+		"api repos/me/r/commits/main": { stdout: "phone111\n" },
+		"api repos/o/r/commits/main": { stdout: "new2222\n" },
+		"repo sync": { code: 1, stderr: "! cannot fast-forward" },
+	});
+	const warned = [];
+	const ctx = makeCtx({ env: fake.env });
+	const synced = await ensureForkSynced({ ...ctx, log: { ...ctx.log, warn: (text) => warned.push(text) } }, FORK);
+	assert.equal(synced, false, "the build still runs, on what the fork has");
+	assert.match(warned.join(" "), /merge/);
 });
