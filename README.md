@@ -36,7 +36,7 @@ It needs Node 20+, `git`, `openssl` and the [GitHub CLI](https://cli.github.com)
 2. forks it privately into your account and points `origin` at the fork,
 3. turns the fork's Actions on,
 4. creates the signing key and stores it as four Actions secrets,
-5. asks for a fine-grained GitHub token — it opens the page with Contents: read/write and Variables: read already filled in — then proves the token can read the fork's variables before using it,
+5. asks for a fine-grained GitHub token — it opens the page with Contents: read/write, Variables: read and Actions: read already filled in — then proves the token can read the fork's variables before using it,
 6. asks for the model provider, model and key — the provider and model go to repository variables, the key to a secret that the build bakes in,
 7. starts the build, waits for it, and prints a QR code.
 

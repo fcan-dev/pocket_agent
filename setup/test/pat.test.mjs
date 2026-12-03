@@ -21,16 +21,18 @@ async function fakeApi(t, handler) {
 	return { baseUrl: `http://127.0.0.1:${server.address().port}`, seen };
 }
 
-const both = (req) =>
-	req.url.endsWith("/actions/variables")
-		? { status: 200, body: { total_count: 0, variables: [] } }
-		: { status: 200, body: { permissions: { push: true } } };
+const both = (req) => {
+	if (req.url.endsWith("/actions/variables")) return { status: 200, body: { total_count: 0, variables: [] } };
+	if (req.url.includes("/actions/runs")) return { status: 200, body: { total_count: 0, workflow_runs: [] } };
+	return { status: 200, body: { permissions: { push: true } } };
+};
 
-test("the URL asks for exactly the three permissions the phone needs", () => {
+test("the URL asks for exactly the four permissions the phone needs", () => {
 	const u = new URL(patUrl("me", "r"));
 	assert.equal(u.searchParams.get("target_name"), "me");
 	assert.equal(u.searchParams.get("contents"), "write");
 	assert.equal(u.searchParams.get("variables"), "read");
+	assert.equal(u.searchParams.get("actions"), "read");
 	assert.equal(u.searchParams.get("metadata"), "read");
 	assert.equal(u.searchParams.get("expires_in"), "90");
 	// Tried and ignored by GitHub (verified): the form defaults to "All
@@ -91,6 +93,18 @@ test("verification uses the token, not gh's own credential", async (t) => {
 	const set = fake.calls().find((c) => c.argv[0] === "secret" && c.argv[1] === "set");
 	assert.equal(set.argv[2], "POCKET_BOOTSTRAP_TOKEN");
 	assert.equal(set.stdin, "github_pat_x");
+});
+
+test("a token without actions:read is named as such", async (t) => {
+	const api = await fakeApi(t, (req) => {
+		if (req.url.endsWith("/actions/variables")) return { status: 200, body: { total_count: 0, variables: [] } };
+		if (req.url.includes("/actions/runs")) return { status: 403, body: { message: "Resource not accessible by personal access token" } };
+		return { status: 200, body: { permissions: { push: true } } };
+	});
+	await assert.rejects(
+		verifyPat("github_pat_x", fork, { baseUrl: api.baseUrl }),
+		(e) => /Actions: Read/.test(`${e.message} ${e.hint}`),
+	);
 });
 
 test("a token that cannot push is named as such", async (t) => {

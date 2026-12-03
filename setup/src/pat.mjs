@@ -15,11 +15,14 @@ import { openUrl } from "./browser.mjs";
 export function patUrl(owner, repo) {
 	const params = new URLSearchParams({
 		name: `pocket-agent-${repo}`,
-		description: "Pocket Agent setup — read this repo, its variables and its releases",
+		description: "Pocket Agent setup — read this repo, its variables, its releases and its builds",
 		target_name: owner,
 		expires_in: "90",
 		contents: "write",
 		variables: "read",
+		// The Git screen watches the build this repo runs; without it the watcher
+		// gets a 403 and reports that it could not check.
+		actions: "read",
 		metadata: "read",
 	});
 	return `https://github.com/settings/personal-access-tokens/new?${params}`;
@@ -61,6 +64,12 @@ export async function verifyPat(token, fork, { baseUrl = API, fetchImpl = global
 	if (variables.status !== 200) {
 		throw new SetupError("the token cannot read repository variables", "Give the token Variables: Read.");
 	}
+
+	// One run is enough to prove the permission; an empty list is still a 200.
+	const runs = await get(token, baseUrl, `/repos/${slug}/actions/runs?per_page=1`, fetchImpl);
+	if (runs.status !== 200) {
+		throw new SetupError("the token cannot read this repo's builds", "Give the token Actions: Read.");
+	}
 }
 
 /**
@@ -83,7 +92,7 @@ export async function ensureBootstrapToken(ctx, fork) {
 	// (tried). This token ends up inside an APK, so the narrow choice is the one
 	// that matters most.
 	ctx.log.warn(`Repository access: click "Only select repositories" and tick ${fork.name} (the default is ALL)`);
-	ctx.log.warn("Repository permissions: Contents → Read and write, Variables → Read");
+	ctx.log.warn("Repository permissions: Contents → Read and write, Variables → Read, Actions → Read");
 
 	let token = (ctx.env?.POCKET_GITHUB_PAT ?? "").trim();
 	let attempts = 0;
