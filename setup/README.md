@@ -1,32 +1,67 @@
-# pocket-agent-setup
+# Pocket Agent
 
-Set up your own private [Pocket Agent](https://github.com/fcan-dev/pocket_agent) fork and
-install it on your phone — one command, ending with a QR code.
+A coding agent that lives on your Android phone — and whose project is **itself**.
+
+Install the APK, talk to it, and it can edit its own source. When you like a
+change, you commit and push it: GitHub Actions builds a new APK, and the app
+installs it. Your phone ends up running code it wrote.
+
+```
+      chat with the agent  ───▶  it edits its own source
+              ▲                            │
+              │                            ▼
+      install the APK  ◀──  CI builds  ◀──  you review, commit, push
+```
+
+## Start
+
+You need Node 20+, `git`, `openssl`, the [GitHub CLI](https://cli.github.com)
+logged in (`gh auth login`), and a key for a model provider — OpenAI, Anthropic,
+Google, OpenRouter, or any OpenAI-compatible server on your network.
 
 ```bash
 npx pocket-agent-setup
 ```
 
-You need Node 20+, `git`, `openssl`, and the [GitHub CLI](https://cli.github.com) logged in. The
-command clones, forks privately, enables Actions, creates the signing key, writes the fork's
-secrets and variables, starts the build and waits for it.
+It clones the repo into `./pocket-agent`, forks it **privately** into your
+account, creates the signing key, writes your model settings, builds the APK and
+prints a QR code. Scan it on the phone, install, chat. Nothing is typed on the
+phone.
 
-The fork stays private, and that is not cosmetic: repository variables are readable by anyone who
-can see the repo, and your model key is one of them; the APK also carries a GitHub token for that
-fork. A public fork would publish both. The command makes the fork private even when it forks a
-public upstream, and refuses to build on a public one.
+That is the whole setup. `--check` says what it would do and writes nothing;
+`--org <name>` puts the fork in an organisation; `--skip-model` leaves the model
+for later; run it again to resume, and it fast-forwards the fork to this repo
+before building.
 
-| Option | |
-|---|---|
-| `--dir <path>` | where the clone goes (default `./pocket-agent`) |
-| `--check` | say what would happen; write nothing |
-| `--skip-model` | leave the model settings for Settings on the phone |
-| `--repo <owner/name>` | the upstream repo (default `fcan-dev/pocket_agent`) |
-| `--org <name>` | fork into that organisation instead of your own account |
-| `--no-browser` | never open a browser; the URL is printed instead |
-| `--yes` | never prompt; values from the environment |
+## On the phone
 
-Environment: `POCKET_GITHUB_PAT`, `POCKET_MODEL_KEY`.
+Three screens. **Chat** is the conversation, with the agent's tools and thinking
+as cards under each reply. **Git** shows what changed, lets you read the diff,
+commit and push. **Settings** holds the model, the prompt the agent works from,
+the brain's status, and the next update.
 
-It never replaces an existing signing key without asking: a new key cannot update an installed
-app, and uninstalling that app deletes the agent's data.
+Updates arrive by themselves: a push starts a build, and the app offers the
+result under Settings → Brain — a progress bar while it downloads, and a tap to
+install when it lands.
+
+## Where the keys live
+
+Your fork holds two secrets, and the build bakes both into the APK: a GitHub
+token scoped to that one repo, and your model key. That is why the fork is
+private — its APK is only downloadable from it. A key typed into Settings beats
+the baked one, and stays on the phone.
+
+A push that would publish either secret is refused by the app and by the agent's
+push tool.
+
+## Only for arm64
+
+The APK carries its own Node runtime, so it is built for **arm64 Android 8+**.
+There is no Termux and nothing to start by hand.
+
+## More
+
+- [How it works](https://github.com/fcan-dev/pocket_agent/blob/main/docs/how-it-works.md) — the bundled Node, the pi pins, the layout
+- [Setup by hand](https://github.com/fcan-dev/pocket_agent/blob/main/docs/by-hand.md) — if the command cannot run on your machine, or a fork needs repairing
+
+MIT.
