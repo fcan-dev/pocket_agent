@@ -9,6 +9,9 @@ on:
 
 permissions:
   contents: read
+  # Provenance signs a statement with the workflow's own identity; npm refuses
+  # without it, and it is only requested once the source repo is public.
+  id-token: write
 
 jobs:
   publish:
@@ -49,6 +52,6 @@ jobs:
       # repo does instead of breaking the publish before that.
       - name: Publish
         working-directory: setup
-        run: npm publish --access public ${{ github.event.repository.private && '' || '--provenance' }}
+        run: npm publish --access public ${{ github.event.repository.private == false && '--provenance' || '' }}
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
