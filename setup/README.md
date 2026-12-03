@@ -6,8 +6,8 @@ Install the APK, talk to it, and it can edit its own source. When you like a
 change, you commit and push it: GitHub Actions builds a new APK, and the app
 installs it. Your phone ends up running code it wrote.
 
-The agent is [pi-durable](https://github.com/earendil-works/pi/tree/main/packages/durable),
-the harness from pi, running on a Node runtime carried inside the APK.
+The agent is powered by [pi-durable](https://github.com/earendil-works/pi/tree/main/packages/durable),
+running on a Node runtime carried inside the APK.
 
 ```
       chat with the agent  ───▶  it edits its own source
