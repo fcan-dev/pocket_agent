@@ -110,3 +110,25 @@ test("a fork the phone committed to is a warning, not a wall", async (t) => {
 	assert.equal(synced, false, "the build still runs, on what the fork has");
 	assert.match(warned.join(" "), /merge/);
 });
+
+test("a public fork is made private, because the fork holds the model key", async (t) => {
+	const fake = installFakeGh(t, {
+		...LOGIN,
+		// ensureFork reads the repo twice (does it exist, then is it private) before
+		// the PATCH, and once more after it.
+		"api repos/me/r": [
+			{ body: { private: false, permissions: { push: true, admin: true } } },
+			{ body: { private: false, permissions: { push: true, admin: true } } },
+			{ body: { private: true, permissions: { push: true, admin: true } } },
+		],
+		"api -X PATCH repos/me/r": { code: 0 },
+	});
+	const ctx = makeCtx({ env: fake.env });
+	cloneDir(ctx);
+	const fork = await ensureFork(ctx);
+	assert.deepEqual(fork, FORK);
+	assert.ok(
+		fake.calls().some((c) => c.argv.join(" ") === "api -X PATCH repos/me/r -F private=true"),
+		"the fork is privatised rather than refused",
+	);
+});

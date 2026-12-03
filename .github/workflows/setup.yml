@@ -43,12 +43,11 @@ jobs:
           fi
           echo "publishing $VERSION"
 
-      # No --provenance: npm only attests packages published from a *public*
-      # source repository, and this one is private (E422). The publish itself is
-      # unchanged; the attestation is what is missing until the spec ships from a
-      # public mirror.
+      # --provenance: npm attaches a signed statement saying which commit and
+      # which workflow run produced this tarball. It needs a public source repo
+      # (a private one is refused with E422), which this now is.
       - name: Publish
         working-directory: setup
-        run: npm publish --access public
+        run: npm publish --access public --provenance
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}

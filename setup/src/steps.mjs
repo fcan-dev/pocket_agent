@@ -109,7 +109,15 @@ export async function ensureFork(ctx) {
 		gh(ctx, ["repo", "fork", ctx.repo, ...(ctx.org ? ["--org", ctx.org] : []), "--remote=false"]);
 	}
 
-	const fork = ghJson(ctx, ["api", `repos/${slug}`]);
+	let fork = ghJson(ctx, ["api", `repos/${slug}`]);
+	// Forking a public upstream gives a public fork, and a public fork publishes
+	// the model key (repository variables are readable) and an APK with a GitHub
+	// token baked into it. Make it private here rather than sending the person to
+	// a settings page to discover why it matters.
+	if (!fork?.private) {
+		gh(ctx, ["api", "-X", "PATCH", `repos/${slug}`, "-F", "private=true"], { allowFailure: true });
+		fork = ghJson(ctx, ["api", `repos/${slug}`]);
+	}
 	if (!fork?.private) {
 		throw new SetupError(`${slug} is not private`, `Make it private in Settings → General, then run this again.`);
 	}

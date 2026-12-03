@@ -9,7 +9,7 @@ copy is this repo, so as you talk to it, it can edit its own source; when you li
 commit and push, GitHub builds a new APK, and you install it.
 
 ```
-private GitHub repo (this repo)
+GitHub repo (this repo, public)
         │ clone
         ▼
   phone: working copy of the repo
@@ -24,7 +24,7 @@ private GitHub repo (this repo)
 
 ## Start
 
-The repo is private, so setup needs one thing no tool can give you: **access to it** — ask the owner to add you as a collaborator. Everything after that is one command on a computer, then a QR code.
+Nothing here needs access from anyone: the repo is public, and everything is one command on a computer, then a QR code. It creates **your own private fork** and does the rest there — the fork is what your phone runs, and it has to stay private (its variables carry your model key, and its APK carries a GitHub token).
 
 ```bash
 npx pocket-agent-setup
