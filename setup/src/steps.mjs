@@ -178,15 +178,17 @@ export async function ensureActions(ctx, fork) {
 }
 
 /**
- * Step 5: the model, as repository variables.
+ * Step 5: the model — provider and model as variables, the key as a secret.
  *
- * Variables, not secrets, because the phone has to read them back at startup and
- * a secret is write-only through the API. The key is safe there because nothing
- * can read this repo's variables without the baked token, and the push guard
- * refuses to commit it anywhere.
+ * Provider and model are read back by the phone at startup, so they are
+ * variables. The key is not: it is a secret, the build bakes it in
+ * (tools/bake-bootstrap.sh), and Settings on the phone can override it. A
+ * variable would be readable by anyone who can see the repo, and the phone never
+ * needs to read the key back from GitHub.
  *
  * A local endpoint is the exception in the shape of what it writes: the brain
- * registers it under a name, and the provider id is that name's slug.
+ * registers it under a name, and the provider id is that name's slug. It needs no
+ * key at all.
  */
 export async function ensureVariables(ctx, fork) {
 	if (ctx.skipModel) {
@@ -223,7 +225,6 @@ export async function ensureVariables(ctx, fork) {
 	} else {
 		values.POCKET_PROVIDER = spec.id;
 		values.POCKET_MODEL = model;
-		values.POCKET_MODEL_KEY = key;
 		// A hosted provider can still point at a custom OpenAI-compatible server.
 		if (baseUrl) values.POCKET_BASE_URL = baseUrl;
 	}
@@ -232,6 +233,12 @@ export async function ensureVariables(ctx, fork) {
 		gh(ctx, ["api", "-X", "POST", `repos/${slug}/actions/variables`, "--input", "-"], {
 			input: JSON.stringify({ name, value }),
 		});
+	}
+
+	// The key travels on stdin, like the signing key's password: never in argv,
+	// where the process list and the shell history would keep it.
+	if (!isLocal && key) {
+		gh(ctx, ["secret", "set", "POCKET_MODEL_KEY", "--repo", slug], { input: key });
 	}
 
 	const { stdout } = gh(ctx, ["api", `repos/${slug}/actions/variables`, "--jq", ".variables[].name"]);
@@ -244,7 +251,15 @@ export async function ensureVariables(ctx, fork) {
 		throw new SetupError(`these variables did not land: ${missing.join(", ")}`, `Set them by hand on ${slug}.`);
 	}
 
-	ctx.log.ok(`model settings written (${Object.keys(values).join(", ")})`);
+	if (!isLocal && key) {
+		const { stdout: secrets } = gh(ctx, ["secret", "list", "--repo", slug, "--json", "name", "--jq", ".[].name"]);
+		const landed = secrets.split("\n").map((line) => line.split(/\s+/)[0]).filter(Boolean);
+		if (!landed.includes("POCKET_MODEL_KEY")) {
+			throw new SetupError("POCKET_MODEL_KEY did not land as a secret", `Set POCKET_MODEL_KEY by hand on ${slug}, then build again.`);
+		}
+	}
+
+	ctx.log.ok(`model settings written (${Object.keys(values).join(", ")})${!isLocal && key ? " + the key as a secret" : ""}`);
 	return Object.keys(values);
 }
 

@@ -46,9 +46,13 @@ export function parseBootstrap(text) {
 	}
 	const token = typeof parsed?.githubToken === "string" ? parsed.githubToken.trim() : "";
 	const repoUrl = typeof parsed?.repoUrl === "string" ? parsed.repoUrl.trim() : "";
+	// The model key can ride in the build too: a secret is write-only, so baking it
+	// at build time is the only way to use one.
+	const modelKey = typeof parsed?.modelKey === "string" ? parsed.modelKey.trim() : "";
 	return {
 		...(token ? { githubToken: token } : {}),
 		...(repoUrl ? { repoUrl } : {}),
+		...(modelKey ? { modelKey } : {}),
 	};
 }
 
@@ -73,6 +77,11 @@ function sourceOf(name) {
 	return { name, variable: true };
 }
 
+/** The APK itself, when the value was baked in at build time. */
+function sourceOfBuild() {
+	return { name: "the build", variable: false };
+}
+
 /**
  * Decide what the config should say, given the GitHub variables and what the
  * user has already chosen on the phone.
@@ -84,7 +93,7 @@ function sourceOf(name) {
  * Returns `{ patch, sources, warnings }`. The caller merges `patch` into the
  * config and keeps `sources`/`warnings` to show the user.
  */
-export function planProvisioning({ config, variables, isKnownModel, builtinProviders, endpointSlug }) {
+export function planProvisioning({ config, variables, bootstrap, isKnownModel, builtinProviders, endpointSlug }) {
 	const overridden = new Set(Array.isArray(config?.overridden) ? config.overridden : []);
 	const patch = {};
 	const sources = {};
@@ -110,6 +119,10 @@ export function planProvisioning({ config, variables, isKnownModel, builtinProvi
 	if (variables.POCKET_MODEL_KEY && wants("apiKey")) {
 		patch.apiKey = variables.POCKET_MODEL_KEY;
 		sources.apiKey = sourceOf("POCKET_MODEL_KEY");
+	} else if (bootstrap?.modelKey && wants("apiKey")) {
+		// Lowest of the three: what Settings chose, then a variable, then the build.
+		patch.apiKey = bootstrap.modelKey;
+		sources.apiKey = sourceOfBuild();
 	}
 
 	const provider = variables.POCKET_PROVIDER?.trim();
@@ -190,6 +203,7 @@ export function secretValues(config, bootstrap) {
 		{ name: "model key", value: config?.apiKey },
 		{ name: "GitHub token", value: config?.repoToken },
 		{ name: "baked GitHub token", value: bootstrap?.githubToken },
+		{ name: "baked model key", value: bootstrap?.modelKey },
 	].filter((entry) => typeof entry.value === "string" && entry.value.length >= 8);
 }
 

@@ -229,6 +229,7 @@ async function provision(reason) {
 	const plan = planProvisioning({
 		config: merged,
 		variables,
+		bootstrap,
 		builtinProviders: BUILTIN_PROVIDER_IDS,
 		endpointSlug: slugify,
 		isKnownModel: (provider, modelId) => models.getModels(provider).some((model) => model.id === modelId),

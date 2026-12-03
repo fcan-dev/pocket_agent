@@ -6,7 +6,8 @@ import { parseCliArgs } from "../src/cli.mjs";
 import { installFakeGh } from "../testing/fake-gh.mjs";
 
 const NAMES = ["SIGNING_KEYSTORE_BASE64", "SIGNING_STORE_PASSWORD", "SIGNING_KEY_ALIAS", "SIGNING_KEY_PASSWORD"];
-const VARS = ["POCKET_MODEL", "POCKET_MODEL_KEY", "POCKET_PROVIDER"];
+// Provider and model are variables; the key is a secret now.
+const VARS = ["POCKET_MODEL", "POCKET_PROVIDER"];
 
 async function fakeApi(t) {
 	const server = createServer((req, res) => {
@@ -30,7 +31,12 @@ function happyTable() {
 		"repo fork": { code: 0 },
 		"api -X PUT repos/me/r/actions/permissions": { code: 0 },
 		"workflow enable android.yml": { code: 0 },
-		"secret list --repo me/r": [{ stdout: "" }, { stdout: NAMES.join("\n") + "\n" }],
+		// Read before the signing key exists, after it, and after the model key.
+		"secret list --repo me/r": [
+			{ stdout: "" },
+			{ stdout: NAMES.join("\n") + "\n" },
+			{ stdout: [...NAMES, "POCKET_MODEL_KEY"].join("\n") + "\n" },
+		],
 		"secret set": { code: 0 },
 		"api -X POST repos/me/r/actions/variables": { code: 0 },
 		"workflow run android.yml": { code: 0 },
@@ -87,6 +93,7 @@ test("the whole run calls gh in the order the design fixes", async (t) => {
 		"secret list --repo me/r",
 		"secret set SIGNING_KEYSTORE_BASE64",
 		"api -X POST repos/me/r/actions/variables",
+		"secret set POCKET_MODEL_KEY",
 		"workflow run android.yml",
 		"run list --repo me/r",
 		"run watch 4242",

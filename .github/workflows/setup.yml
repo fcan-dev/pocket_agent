@@ -45,9 +45,10 @@ jobs:
 
       # --provenance: npm attaches a signed statement saying which commit and
       # which workflow run produced this tarball. It needs a public source repo
-      # (a private one is refused with E422), which this now is.
+      # (a private one is refused with E422), so it turns itself on the day the
+      # repo does instead of breaking the publish before that.
       - name: Publish
         working-directory: setup
-        run: npm publish --access public --provenance
+        run: npm publish --access public ${{ github.event.repository.private && '' || '--provenance' }}
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}

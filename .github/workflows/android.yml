@@ -71,6 +71,9 @@ jobs:
       - name: Bake the bootstrap token
         env:
           POCKET_BOOTSTRAP_TOKEN: ${{ secrets.POCKET_BOOTSTRAP_TOKEN }}
+          # A secret is write-only, so the build is the only way a secret model key
+          # reaches the phone. Settings on the device still outranks it.
+          POCKET_MODEL_KEY: ${{ secrets.POCKET_MODEL_KEY }}
           POCKET_REPO: ${{ github.repository }}
         run: bash tools/bake-bootstrap.sh
 

@@ -58,6 +58,7 @@ private fun org.json.JSONArray?.toStringList(): List<String> {
  */
 fun sourceLabel(provisioning: Provisioning, key: String, set: Boolean): String = when {
 	provisioning.sources[key]?.startsWith("POCKET") == true -> "from ${provisioning.sources[key]}"
+	provisioning.sources[key] == "the build" -> "baked into this build"
 	provisioning.overridden.contains(key) -> "set on this phone"
 	set -> "set in Settings"
 	else -> "not set"

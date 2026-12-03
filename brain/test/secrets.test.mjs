@@ -16,6 +16,41 @@ test("a baked bootstrap says what it carries, and silence is not an error", () =
 	assert.deepEqual(parseBootstrap('{"githubToken":"  "}'), {});
 });
 
+test("a model key baked into the build is read, and blank means none", () => {
+	assert.deepEqual(parseBootstrap('{"modelKey":"sk-baked-123"}'), { modelKey: "sk-baked-123" });
+	assert.deepEqual(parseBootstrap('{"modelKey":"  "}'), {});
+});
+
+test("the key comes from Settings, then a variable, then the build", () => {
+	const fromBuild = planProvisioning({
+		config: {},
+		variables: {},
+		bootstrap: { modelKey: "sk-baked-123" },
+		endpointSlug: slug,
+		isKnownModel: () => true,
+	});
+	assert.equal(fromBuild.patch.apiKey, "sk-baked-123");
+	assert.deepEqual(fromBuild.sources.apiKey, { name: "the build", variable: false });
+
+	const fromVariable = planProvisioning({
+		config: {},
+		variables: { POCKET_MODEL_KEY: "sk-live-123" },
+		bootstrap: { modelKey: "sk-baked-123" },
+		endpointSlug: slug,
+		isKnownModel: () => true,
+	});
+	assert.equal(fromVariable.patch.apiKey, "sk-live-123", "a variable outranks the build");
+
+	const fromSettings = planProvisioning({
+		config: { apiKey: "sk-mine-123", overridden: ["apiKey"] },
+		variables: { POCKET_MODEL_KEY: "sk-live-123" },
+		bootstrap: { modelKey: "sk-baked-123" },
+		endpointSlug: slug,
+		isKnownModel: () => true,
+	});
+	assert.equal(fromSettings.patch.apiKey, undefined, "a key set on the phone is left alone");
+});
+
 test("a variable that is blank is the same as no variable", () => {
 	const vars = parseVariables({
 		variables: [
@@ -135,6 +170,10 @@ test("only the keys a save touched become overrides", () => {
 
 test("the push guard names the secret a file would publish", () => {
 	const secrets = secretValues({ apiKey: "sk-live-1234567890", repoToken: "ghp_1234567890" }, { githubToken: "ghp_1234567890" });
+	assert.ok(
+		secretValues({}, { modelKey: "sk-baked-1234567890" }).some((entry) => entry.name === "baked model key"),
+		"a key baked into the build is scanned for like any other",
+	);
 	assert.deepEqual(leaksIn("model: sk-live-1234567890", secrets), ["model key"]);
 	assert.deepEqual(leaksIn("token ghp_1234567890 and key sk-live-1234567890", secrets), ["model key", "GitHub token", "baked GitHub token"]);
 	assert.deepEqual(leaksIn("nothing to see", secrets), []);
