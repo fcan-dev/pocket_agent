@@ -1,6 +1,6 @@
 # pocket-agent-setup
 
-Set up your own private [Pocket Agent](https://github.com/pockettester/pocket_agent) fork and
+Set up your own private [Pocket Agent](https://github.com/fcan-dev/pocket_agent) fork and
 install it on your phone — one command, ending with a QR code.
 
 ```bash

@@ -11,6 +11,10 @@ permissions:
 
 jobs:
   build:
+    # Canonical is the development mirror; the phone tests from a fork, so an APK
+    # built here is minutes nobody installs. Forks have no such variable and build
+    # exactly as before, and a hand-started run always builds.
+    if: vars.SKIP_APK_BUILD != 'true' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
