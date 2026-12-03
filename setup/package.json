@@ -1,10 +1,10 @@
 {
 	"name": "pocket-agent-setup",
-	"version": "0.1.14",
+	"version": "0.1.15",
 	"private": false,
 	"license": "MIT",
 	"type": "module",
-	"description": "Set up your own private Pocket Agent fork: clone, fork, keys, build, install.",
+	"description": "Set up your own Pocket Agent: a pi-durable coding agent on your Android phone. BYOK, APK built by your fork's CI.",
 	"repository": {
 		"type": "git",
 		"url": "git+https://github.com/fcan-dev/pocket_agent.git",
@@ -24,5 +24,18 @@
 	},
 	"dependencies": {
 		"qrcode-terminal": "^0.12.0"
-	}
+	},
+	"keywords": [
+		"pi",
+		"pi-durable",
+		"android",
+		"ai-agent",
+		"coding-agent",
+		"llm",
+		"byok",
+		"bring-your-own-key",
+		"apk",
+		"self-hosted",
+		"on-device"
+	]
 }

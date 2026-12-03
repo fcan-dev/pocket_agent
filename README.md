@@ -18,6 +18,10 @@ running on a Node runtime carried inside the APK.
 
 ## Start
 
+```bash
+npx pocket-agent-setup
+```
+
 **Bring your own key.** There is no account, no subscription and no server of
 ours: your key goes to your provider and the phone talks to it directly.
 
@@ -25,10 +29,6 @@ On the computer you need Node 20+, `git`, `openssl`, the
 [GitHub CLI](https://cli.github.com) logged in (`gh auth login`), and a key for a
 model provider — OpenAI, Anthropic, Google, OpenRouter, or any
 OpenAI-compatible server on your network.
-
-```bash
-npx pocket-agent-setup
-```
 
 It clones the repo into `./pocket-agent`, forks it **privately** into your
 account, creates the signing key, writes your model settings, builds the APK and
@@ -61,7 +61,7 @@ the baked one, and stays on the phone.
 A push that would publish either secret is refused by the app and by the agent's
 push tool.
 
-## Only for arm64
+## Only for Android, arm64 devices
 
 The APK carries its own Node runtime, so it is built for **arm64 Android 8+**.
 
