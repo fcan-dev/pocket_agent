@@ -146,8 +146,11 @@ jobs:
       # and is created once for that version.
       # A build the setup tool started by hand is as real as a pushed one: both
       # are on main, and the phone installs from the release the build publishes.
+      # Releases belong to forks: a fork is what a phone installs from, and the
+      # canonical repo is the seed it was forked from. A repository variable turns
+      # publishing off there; forks have no such variable and publish as before.
       - name: Publish release
-        if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+        if: vars.PUBLISH_RELEASES != 'false' && github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           VERSION_NAME: ${{ steps.version.outputs.name }}
